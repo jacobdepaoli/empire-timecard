@@ -21,7 +21,7 @@ export default function TimeCardTool({ user, setUser, page, setPage, onHome, onL
       <div style={s.layout}>
         <Sidebar user={user} page={pg} setPage={setPage} onHome={onHome} onLogout={onLogout} notifPerm={notifPerm} setNotifPerm={setNotifPerm} />
         <main style={s.main} className="tc-main">
-          <div className="tc-mobile-brand"><Logo height={36} /><span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "2.5px", textTransform: "uppercase", color: GD }}>{BRAND.appName}</span></div>
+          <div className="tc-mobile-brand"><Logo height={40} /><span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "2.5px", textTransform: "uppercase", color: GD }}>{BRAND.appName}</span></div>
           {pg === "clock" && !user.is_owner && <TimeClock user={user} />}
           {pg === "jobs" && <Jobs user={user} onOpenJob={(j) => { location.hash = `/jobs/${j.id}` }} />}
           {pg === "tm" && <TMSheets user={user} />}
@@ -65,7 +65,7 @@ function Sidebar({ user, page, setPage, onHome, onLogout, notifPerm, setNotifPer
   ]
   return (
     <nav style={s.sidebar} className="tc-sidebar">
-      <div style={s.sideLogo} className="tc-side-logo"><Logo height={50} variant="dark" /><div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "2.5px", textTransform: "uppercase", color: GLIGHT, paddingLeft: 2 }}>{BRAND.appName}</div></div>
+      <div style={s.sideLogo} className="tc-side-logo"><Logo height={84} variant="dark" /><div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "2.5px", textTransform: "uppercase", color: GLIGHT, paddingLeft: 2 }}>{BRAND.appName}</div></div>
       <div style={s.sideNav} className="tc-side-nav">
         <div style={s.navItem(false)} className="tc-navitem" onClick={onHome}>
           <Icon name="grid" size={17} color={SIDE_MUTED} />

@@ -5,7 +5,7 @@ export const BRAND = {
   hubName: "Empire Hub",     // the app as a whole (login, home screen, phone icon)
   appName: "TimeCard",       // the time clock tool
   company: "Empire Electric",
-  tagline: "Electrical & Integrated Technology",
+  tagline: "& Integrated Technologies",   // matches the logo; footer reads "Empire Electric & Integrated Technologies"
   loginTagline: "Thank you for all that you do!",   // shown on the sign-in screen
   emailDomain: "empireelectricnv.com",
   addr: "19 Glen Carran Circle, Sparks, NV 89431",

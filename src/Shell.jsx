@@ -92,7 +92,7 @@ export function Home({ user, onLogout }) {
 
   return (
     <div style={{ minHeight: "100vh", background: BG }}>
-      <TopBar user={user} onLogout={onLogout}><Logo height={34} variant="dark" /></TopBar>
+      <TopBar user={user} onLogout={onLogout}><Logo height={44} variant="dark" /></TopBar>
       <div style={{ background: `radial-gradient(700px 260px at 15% 0%, rgba(74,160,74,.22), transparent 70%), ${SIDE}`, paddingBottom: 54 }}>
         <div style={{ ...wrap, paddingTop: 18 }}>
           <div style={{ color: "#fff", fontSize: "clamp(24px,5vw,32px)", fontWeight: 800, letterSpacing: "-.6px" }}>{user.id === CANDACE ? "I love the shit out of you, Candace" : `${greeting()}, ${first}`}</div>
@@ -147,7 +147,7 @@ export function Home({ user, onLogout }) {
           })}
         </div>
 
-        <div style={{ textAlign: "center", fontSize: 11, color: FAINT, marginTop: 32, letterSpacing: "1.5px", textTransform: "uppercase" }}>{BRAND.company} · {BRAND.tagline}</div>
+        <div style={{ textAlign: "center", fontSize: 11, color: FAINT, marginTop: 32, letterSpacing: "1.5px", textTransform: "uppercase" }}>{BRAND.company} {BRAND.tagline}</div>
       </div>
     </div>
   )

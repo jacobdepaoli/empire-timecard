@@ -21,7 +21,7 @@ export function Login({ notice }) {
     <div style={s.loginWrap}>
       <div style={s.loginCard}>
         <div style={{ textAlign: "center", marginBottom: 28 }}>
-          <div style={{ display: "flex", justifyContent: "center", marginBottom: 18 }}><Logo height={74} /></div>
+          <div style={{ display: "flex", justifyContent: "center", marginBottom: 18 }}><Logo height={110} /></div>
           <div style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "5px 12px", borderRadius: 999, background: GSOFT, color: GD, fontWeight: 800, fontSize: 12, letterSpacing: "1.5px", textTransform: "uppercase" }}><Icon name="grid" size={13} color={GD} /> {BRAND.hubName}</div>
           {BRAND.loginTagline && <div style={{ marginTop: 16, fontSize: 17, fontWeight: 700, color: INK, letterSpacing: "-.2px" }}>{BRAND.loginTagline}</div>}
         </div>

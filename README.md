@@ -8,7 +8,7 @@ Schedule, Messages, Announcements, Resources, Time Off, and The Crew. React + Vi
 - `src/tools/registry.js` the list of tools. **To add a tool:** build it in `src/tools/<name>/`, add one entry there.
 - `src/tools/timecard`, `jobs`, `announcements`, `resources` the tools. Shared UI in `src/ui.jsx`.
 - Branding lives in `src/brand.js` and `src/theme.js`.
-- `public/brand/` logo and icons (logo text is outlined, no font dependency).
+- `public/brand/` logo and icons (logo text is outlined, no font dependency). The app icons are built from the logo with `python3 tools/make-icons.py`.
 - `supabase/schema.sql` core tables, Row Level Security, helper functions. `supabase/hub.sql` announcements, resources, job feed; `profiles.sql` crew profiles + daily celebrations (pg_cron); `schedule.sql` time off, schedule, holidays; `messages.sql` channels + DMs.
 - `supabase/functions/admin-users` Edge Function for creating logins, resetting
   passwords, and changing login emails (uses the service role, never the browser).

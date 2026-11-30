@@ -41,7 +41,7 @@ export default function App() {
 
   const logout = async () => { await supabase.auth.signOut(); setUser(null); go("") }
 
-  if (loading) return <div style={{ ...s.loadScreen, background: "#1C1B17" }}><Logo height={64} variant="dark" /><Icon name="spinner" size={26} color={G} spin /></div>
+  if (loading) return <div style={{ ...s.loadScreen, background: "#1C1B17" }}><Logo height={100} variant="dark" /><Icon name="spinner" size={26} color={G} spin /></div>
   if (!user) return <Login notice={authErr} />
   if (user.must_change_password) return <ChangePassword user={user} onDone={setUser} />
 
