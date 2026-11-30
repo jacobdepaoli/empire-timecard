@@ -1,0 +1,12 @@
+{
+  "redirects": [
+    { "source": "/assets/empire-logo-dark.png", "destination": "https://www.empireelectricnv.app/brand/logo.png", "permanent": false },
+    { "source": "/assets/empire-logo-light.png", "destination": "https://www.empireelectricnv.app/brand/logo.png", "permanent": false },
+    { "source": "/assets/empire-icon.png", "destination": "https://www.empireelectricnv.app/brand/icon-512.png", "permanent": false },
+    { "source": "/assets/favicon-32.png", "destination": "https://www.empireelectricnv.app/brand/favicon-64.png", "permanent": false },
+    { "source": "/assets/favicon-512.png", "destination": "https://www.empireelectricnv.app/brand/icon-512.png", "permanent": false },
+    { "source": "/assets/apple-touch-icon.png", "destination": "https://www.empireelectricnv.app/brand/apple-touch-icon.png", "permanent": false },
+    { "source": "/assets/og-image.jpg", "destination": "https://www.empireelectricnv.app/brand/og-image.jpg", "permanent": false },
+    { "source": "/favicon.ico", "destination": "https://www.empireelectricnv.app/brand/favicon-64.png", "permanent": false }
+  ]
+}
