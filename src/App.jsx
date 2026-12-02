@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react"
 import { supabase } from "./supabase.js"
 import { css, s, G } from "./theme.js"
-import { Logo, Icon, requestNotificationPermission } from "./ui.jsx"
+import { Logo, Icon } from "./ui.jsx"
 import { Login, ChangePassword } from "./auth.jsx"
 import { useRoute, go } from "./router.js"
 import { Home, ToolShell } from "./Shell.jsx"
@@ -10,6 +10,11 @@ import { TOOLS } from "./tools/registry.js"
 import { MyProfile } from "./tools/crew/Crew.jsx"
 import SignOffer from "./tools/offers/SignOffer.jsx"
 import SignProposal from "./tools/proposals/SignProposal.jsx"
+import { MySettings, applyTheme } from "./settings.jsx"
+import { syncPush, disablePush, registerSW } from "./push.js"
+
+// Apply the last theme right away (before sign-in finishes) so dark mode doesn't flash white.
+try { applyTheme(localStorage.getItem("eh-theme") || "light") } catch { /* */ }
 
 export default function App() {
   const [user, setUser] = useState(null)
@@ -41,13 +46,32 @@ export default function App() {
     })
     return () => sub.subscription.unsubscribe()
   }, [])
-  useEffect(() => { if (user && notifPerm === "default") requestNotificationPermission().then(setNotifPerm) }, [user])
+  // Push: keep this device's subscription saved for whoever is signed in (asking permission happens in My settings or the Home prompt).
+  useEffect(() => { registerSW() }, [])
+  useEffect(() => { if (user?.id) syncPush(user) }, [user?.id])
+  // Tapping a notification while the hub is open: the service worker asks us to go there.
+  useEffect(() => {
+    const onMsg = (e) => { if (e.data?.type === "open" && e.data.url) location.href = e.data.url }
+    navigator.serviceWorker?.addEventListener("message", onMsg)
+    return () => navigator.serviceWorker?.removeEventListener("message", onMsg)
+  }, [])
+  // Theme: each person's own choice; "Match my phone" follows the system setting live.
+  useEffect(() => {
+    if (!user) return
+    applyTheme(user.theme)
+    if (user.theme !== "system") return
+    const mq = window.matchMedia("(prefers-color-scheme: dark)"), on = () => applyTheme("system")
+    mq.addEventListener?.("change", on)
+    return () => mq.removeEventListener?.("change", on)
+  }, [user?.theme])
   // Short links printed on QR labels: #/i/<SKU> → the item in Inventory.
   useEffect(() => { if (route[0] === "i") location.replace(`#/inventory/item/${encodeURIComponent(route[1] || "")}`) }, [route])
 
-  const logout = async () => { await supabase.auth.signOut(); setUser(null); go("") }
+  const logout = async () => { await disablePush({ keepSubscription: true }); await supabase.auth.signOut(); setUser(null); go("") }
 
   // Public offer signing page: candidates have no hub login.
+  // Customer-facing pages are always light.
+  if (route[0] === "offer" || route[0] === "proposal") document.documentElement.dataset.theme = "light"
   if (route[0] === "offer") return <SignOffer token={route[1] || ""} />
   if (route[0] === "proposal") return <SignProposal token={route[1] || ""} />
   if (loading) return <div style={{ ...s.loadScreen, background: "#1C1B17" }}><Logo height={100} variant="dark" /><Icon name="spinner" size={26} color={G} spin /></div>
@@ -56,6 +80,7 @@ export default function App() {
 
   const [toolId] = route
   if (toolId === "i") return null
+  if (toolId === "settings") return <ToolShell user={user} title="My settings" icon="settings"><MySettings user={user} setUser={setUser} /></ToolShell>
   if (toolId === "profile") return <ToolShell user={user} title="My Profile" icon="user"><MyProfile user={user} setUser={setUser} /></ToolShell>
 
   const tool = TOOLS.find((t) => t.id === toolId && (!t.adminOnly || user.is_admin) && (!t.superOnly || user.is_super) && (!t.allow || t.allow(user)))

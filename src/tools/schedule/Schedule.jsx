@@ -1,7 +1,7 @@
 // ─── Schedule: who's on which job, by day. Admins assign; everyone views. ────
 import { useEffect, useMemo, useState } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, WARN, WSOFT, DANGER, SURFACE } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, WARN, WSOFT, DANGER, SURFACE, INK_BG } from "../../theme.js"
 import { Icon, Modal, Avatar } from "../../ui.jsx"
 import { iso, parse, addDays, today, mondayOf, days, weekdayShort, md, rangeLabel, time12 } from "../../dates.js"
 
@@ -94,7 +94,7 @@ export default function Schedule({ user }) {
         <button style={{ ...s.btnSecondary, padding: "8px 10px" }} onClick={() => shift(1)} title="Next"><Icon name="chevron" size={16} /></button>
         <div style={{ fontWeight: 800, color: INK, fontSize: 16, marginLeft: 6, flex: 1, minWidth: 160 }}>{title}</div>
         <div style={{ display: "flex", background: SURFACE, border: `1px solid ${BORDER}`, borderRadius: 11, padding: 3 }}>
-          {["week", "month"].map((m) => <button key={m} onClick={() => setMode(m)} style={{ border: "none", borderRadius: 8, padding: "6px 14px", fontWeight: 700, fontSize: 13, background: mode === m ? INK : "transparent", color: mode === m ? "#fff" : MUTED }}>{m === "week" ? "Week" : "Month"}</button>)}
+          {["week", "month"].map((m) => <button key={m} onClick={() => setMode(m)} style={{ border: "none", borderRadius: 8, padding: "6px 14px", fontWeight: 700, fontSize: 13, background: mode === m ? INK_BG : "transparent", color: mode === m ? "#fff" : MUTED }}>{m === "week" ? "Week" : "Month"}</button>)}
         </div>
       </div>
 
@@ -163,7 +163,7 @@ export default function Schedule({ user }) {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 4, marginBottom: 12 }}>
             {days(week0, 7).map((d) => {
               const on = d === dayPick, mine = entries.some((e) => e.work_date === d && e.employee_id === user.id)
-              return <button key={d} onClick={() => setDayPick(d)} style={{ border: `1px solid ${on ? INK : BORDER}`, background: on ? INK : holiday(d) ? WSOFT : SURFACE, color: on ? "#fff" : INK, borderRadius: 10, padding: "6px 0", fontWeight: 700, fontSize: 12, position: "relative" }}>
+              return <button key={d} onClick={() => setDayPick(d)} style={{ border: `1px solid ${on ? INK : BORDER}`, background: on ? INK_BG : holiday(d) ? WSOFT : SURFACE, color: on ? "#fff" : INK, borderRadius: 10, padding: "6px 0", fontWeight: 700, fontSize: 12, position: "relative" }}>
                 <div style={{ fontSize: 10, opacity: .7, textTransform: "uppercase" }}>{weekdayShort(d).slice(0, 3)}</div>{parse(d).getDate()}
                 {mine && <span style={{ position: "absolute", top: 4, right: 6, width: 6, height: 6, borderRadius: 3, background: G }} />}
               </button>

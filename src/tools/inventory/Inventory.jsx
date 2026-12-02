@@ -678,7 +678,7 @@ function SheetSyncModal({ onClose }) {
         <div style={{ background: WSOFT, border: `1px solid ${BORDER}`, borderRadius: 10, padding: "12px 14px", marginBottom: 12 }}>
           <div style={{ fontSize: 12.5, color: WARN, fontWeight: 700, marginBottom: 6 }}>Copy this now. It's only shown once.</div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <code style={{ flex: 1, fontSize: 12.5, wordBreak: "break-all", background: "#fff", border: `1px solid ${BORDER}`, borderRadius: 8, padding: "8px 10px" }}>{fresh}</code>
+            <code style={{ flex: 1, fontSize: 12.5, wordBreak: "break-all", background: SURFACE, border: `1px solid ${BORDER}`, borderRadius: 8, padding: "8px 10px" }}>{fresh}</code>
             <button style={{ ...s.btnPrimary, width: "auto", padding: "9px 14px" }} onClick={() => copy(fresh, "key")}>{copied === "key" ? "Copied ✓" : "Copy"}</button>
           </div>
         </div>

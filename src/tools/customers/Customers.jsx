@@ -4,7 +4,7 @@
 // emailed to any GC from the same place.
 import { useEffect, useMemo, useState } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, DANGER, DSOFT, WARN, WSOFT } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, DANGER, DSOFT, WARN, WSOFT, INK_BG, SURFACE } from "../../theme.js"
 import { Icon, Modal, Avatar } from "../../ui.jsx"
 import { go } from "../../router.js"
 
@@ -93,7 +93,7 @@ function CustomerList({ user }) {
 
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
         {[["all", "All"], ["customer", "Customers"], ["gc", "GCs"], ["vendor", "Vendors & subs"], ["inactive", "Inactive"]].map(([k, l]) => (counts[k] || k === "all") ? (
-          <button key={k} onClick={() => setTab(k)} style={{ ...s.btnSecondary, padding: "7px 13px", fontSize: 13, background: tab === k ? INK : "#fff", color: tab === k ? "#fff" : TEXT, borderColor: tab === k ? INK : BORDER }}>{l} <span style={{ opacity: .6 }}>{counts[k]}</span></button>
+          <button key={k} onClick={() => setTab(k)} style={{ ...s.btnSecondary, padding: "7px 13px", fontSize: 13, background: tab === k ? INK_BG : SURFACE, color: tab === k ? "#fff" : TEXT, borderColor: tab === k ? INK : BORDER }}>{l} <span style={{ opacity: .6 }}>{counts[k]}</span></button>
         ) : null)}
       </div>
       <div style={{ position: "relative", maxWidth: 380, marginBottom: 16 }}>
@@ -139,7 +139,7 @@ function OurDocs({ docs, user, onChanged }) {
   const Slot = ({ kind, d }) => {
     const ex = d && expiry(d)
     return (
-      <div style={{ flex: "1 1 220px", border: `1px solid ${BORDER}`, borderRadius: 12, padding: 12, display: "flex", gap: 10, alignItems: "center", background: "#fff" }}>
+      <div style={{ flex: "1 1 220px", border: `1px solid ${BORDER}`, borderRadius: 12, padding: 12, display: "flex", gap: 10, alignItems: "center", background: SURFACE }}>
         <div style={{ width: 38, height: 38, borderRadius: 10, background: d ? GSOFT : PANEL, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon name="file" size={18} color={d ? GD : FAINT} /></div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 800, color: INK, fontSize: 14 }}>Our {DOC_SHORT[kind]}</div>
@@ -239,7 +239,7 @@ function CustomerPage({ id, user }) {
         <div style={{ ...s.card, marginBottom: 0 }}>
           <div style={{ fontWeight: 800, color: INK, marginBottom: 12 }}>Details</div>
           <div style={{ display: "flex", gap: 6, marginBottom: 14, flexWrap: "wrap" }}>
-            {Object.entries(KINDS).map(([k, l]) => <button key={k} onClick={() => set("kind", k)} style={{ ...s.btnSecondary, padding: "7px 12px", fontSize: 13, background: c.kind === k ? INK : "#fff", color: c.kind === k ? "#fff" : TEXT, borderColor: c.kind === k ? INK : BORDER }}>{l}</button>)}
+            {Object.entries(KINDS).map(([k, l]) => <button key={k} onClick={() => set("kind", k)} style={{ ...s.btnSecondary, padding: "7px 12px", fontSize: 13, background: c.kind === k ? INK_BG : SURFACE, color: c.kind === k ? "#fff" : TEXT, borderColor: c.kind === k ? INK : BORDER }}>{l}</button>)}
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             {F("company", "Company", { span: true, input: { placeholder: "e.g. TMC Construction (leave blank for a homeowner)" } })}

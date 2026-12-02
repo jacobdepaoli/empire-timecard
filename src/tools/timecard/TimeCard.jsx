@@ -1,7 +1,7 @@
 // ─── TimeCard tool: clock, jobs, T&M, logs, timecards, crew map, team ────────
 import { useState, useEffect, useRef } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, SURFACE, PANEL, DANGER, WARN, SIDE_TEXT, SIDE_MUTED, GLIGHT } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, SURFACE, PANEL, DANGER, WARN, SIDE_TEXT, SIDE_MUTED, GLIGHT, INK_BG } from "../../theme.js"
 import { BRAND, COMPANY } from "../../brand.js"
 import {
   fmtDate, fmtTime, fmtDateTime, money, duration, durationHours, isServiceJob,
@@ -434,7 +434,7 @@ function TMFormModal({ user, fromClockOut, log, onClose, onSaved }) {
   )
 }
 const SectionTitle = ({ children }) => (
-  <div style={{ fontSize: 12, letterSpacing: "1.5px", textTransform: "uppercase", color: "#fff", background: INK, padding: "7px 12px", margin: "20px 0 12px", borderLeft: `6px solid ${G}`, borderRadius: 3, fontWeight: 700 }}>{children}</div>
+  <div style={{ fontSize: 12, letterSpacing: "1.5px", textTransform: "uppercase", color: "#fff", background: INK_BG, padding: "7px 12px", margin: "20px 0 12px", borderLeft: `6px solid ${G}`, borderRadius: 3, fontWeight: 700 }}>{children}</div>
 )
 const TRow = ({ label, val }) => (<div style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 13, color: MUTED }}><span>{label}</span><span>{val}</span></div>)
 

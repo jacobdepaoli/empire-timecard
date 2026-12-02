@@ -4,7 +4,7 @@
 // on the office server. #/plans = pick a job, #/plans/<job id> or #/plans/general.
 import { useEffect, useMemo, useState } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, DANGER } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, DANGER, INK_BG, SURFACE } from "../../theme.js"
 import { Icon, Modal, Avatar } from "../../ui.jsx"
 import { go } from "../../router.js"
 
@@ -48,7 +48,7 @@ export default function Plans({ user, route }) {
 
   const JobRow = ({ j }) => (
     <div onClick={() => go(`plans/${j.id}`)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", cursor: "pointer", borderTop: `1px solid ${BG}`, background: j.id === sel ? GSOFT : "transparent" }}>
-      <div style={{ width: 34, height: 34, borderRadius: 9, background: INK, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon name={j.id === "general" ? "book" : "map"} size={16} color="#6CC36C" /></div>
+      <div style={{ width: 34, height: 34, borderRadius: 9, background: INK_BG, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon name={j.id === "general" ? "book" : "map"} size={16} color="#6CC36C" /></div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 700, color: INK, fontSize: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{j.job_number ? j.name.replace(`${j.job_number} · `, "") : j.name}</div>
         <div style={{ fontSize: 12, color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{[j.job_number, j.status && j.status !== "Active" ? j.status : ""].filter(Boolean).join(" · ") || (j.id === "general" ? "Standards, details, company docs" : j.address || "")}</div>
@@ -122,7 +122,7 @@ function Item({ f, user, onEdit, onChanged }) {
   }
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderTop: `1px solid ${BG}` }}>
-      <div onClick={() => openItem(f)} style={{ width: 40, height: 40, borderRadius: 10, background: f.kind === "link" ? INK : GSOFT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, cursor: "pointer" }}>
+      <div onClick={() => openItem(f)} style={{ width: 40, height: 40, borderRadius: 10, background: f.kind === "link" ? INK_BG : GSOFT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, cursor: "pointer" }}>
         {f.kind === "link" ? <Icon name="link" size={17} color="#6CC36C" /> : <span style={{ fontSize: 10, fontWeight: 800, color: GD }}>{ext(f.file_name) || "FILE"}</span>}
       </div>
       <div onClick={() => openItem(f)} style={{ flex: 1, minWidth: 0, cursor: "pointer" }}>
@@ -219,7 +219,7 @@ function AccessModal({ onClose }) {
           <Avatar name={p.name} src={p.photo_url} size={34} />
           <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 700, color: INK, fontSize: 14 }}>{p.name}</div><div style={{ fontSize: 12, color: MUTED }}>{p.role}</div></div>
           <span onClick={(e) => { e.preventDefault(); flip(p) }} style={{ width: 44, height: 26, borderRadius: 13, background: p.can_view_plans ? G : BORDER, position: "relative", transition: "background .15s", flexShrink: 0 }}>
-            <span style={{ position: "absolute", top: 3, left: p.can_view_plans ? 21 : 3, width: 20, height: 20, borderRadius: 10, background: "#fff", boxShadow: "0 1px 3px rgba(0,0,0,.25)", transition: "left .15s" }} />
+            <span style={{ position: "absolute", top: 3, left: p.can_view_plans ? 21 : 3, width: 20, height: 20, borderRadius: 10, background: SURFACE, boxShadow: "0 1px 3px rgba(0,0,0,.25)", transition: "left .15s" }} />
           </span>
         </label>
       ))}

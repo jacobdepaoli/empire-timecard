@@ -1,0 +1,170 @@
+// ─── My settings: notifications, dark mode, wallpaper (each person's own) ────
+import { useEffect, useState } from "react"
+import { supabase } from "./supabase.js"
+import { s, G, GD, GSOFT, INK, INK_BG, TEXT, MUTED, FAINT, BORDER, BG, SURFACE, PANEL } from "./theme.js"
+import { Icon } from "./ui.jsx"
+import { compressImage } from "./photos.js"
+import { pushSupport, enablePush, disablePush, devicePushOn } from "./push.js"
+
+export const NOTIFY_DEFAULTS = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true }
+const WALL_BUCKET = "wallpapers"
+
+// Resolve the saved choice to light/dark and put it on <html> (theme.js reads data-theme).
+export function applyTheme(pref) {
+  const p = pref || "light"
+  const dark = p === "dark" || (p === "system" && window.matchMedia?.("(prefers-color-scheme: dark)").matches)
+  document.documentElement.dataset.theme = dark ? "dark" : "light"
+  try { localStorage.setItem("eh-theme", p) } catch { /* private mode */ }
+}
+
+// Signed link for this person's wallpaper (private bucket). Cached for the session to avoid a flash on Home.
+export async function wallpaperUrl(path) {
+  if (!path) return ""
+  try { const c = JSON.parse(sessionStorage.getItem("eh-wall") || "{}"); if (c.path === path && c.exp > Date.now()) return c.url } catch { /* */ }
+  const { data } = await supabase.storage.from(WALL_BUCKET).createSignedUrl(path, 60 * 60 * 12)
+  const url = data?.signedUrl || ""
+  try { sessionStorage.setItem("eh-wall", JSON.stringify({ path, url, exp: Date.now() + 11 * 3600 * 1000 })) } catch { /* */ }
+  return url
+}
+
+const Toggle = ({ on, onChange, disabled }) => (
+  <span role="switch" aria-checked={on} onClick={() => !disabled && onChange(!on)} style={{ width: 44, height: 26, borderRadius: 13, background: on ? G : BORDER, position: "relative", transition: "background .15s", flexShrink: 0, cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.5 : 1 }}>
+    <span style={{ position: "absolute", top: 3, left: on ? 21 : 3, width: 20, height: 20, borderRadius: 10, background: "#fff", boxShadow: "0 1px 3px rgba(0,0,0,.25)", transition: "left .15s" }} />
+  </span>
+)
+const Section = ({ icon, title, sub, children }) => (
+  <div style={s.card}>
+    <div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 14 }}>
+      <div style={{ width: 36, height: 36, borderRadius: 10, background: GSOFT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon name={icon} size={18} color={GD} /></div>
+      <div><div style={{ fontWeight: 800, color: INK, fontSize: 16 }}>{title}</div>{sub && <div style={{ fontSize: 12.5, color: MUTED }}>{sub}</div>}</div>
+    </div>
+    {children}
+  </div>
+)
+
+export function MySettings({ user, setUser }) {
+  const [err, setErr] = useState(""); const [msg, setMsg] = useState("")
+  const flash = (m) => { setMsg(m); setErr(""); setTimeout(() => setMsg(""), 2500) }
+  const saveMe = async (patch) => {
+    const { error } = await supabase.from("employees").update(patch).eq("id", user.id)
+    if (error) { setErr("Couldn't save that. Try again."); return false }
+    setUser({ ...user, ...patch }); return true
+  }
+
+  // ── appearance
+  const setTheme = async (t) => { applyTheme(t); if (await saveMe({ theme: t })) flash("Saved.") }
+  const [wall, setWall] = useState(""); const [wallBusy, setWallBusy] = useState(false)
+  useEffect(() => { wallpaperUrl(user.wallpaper_url).then(setWall) }, [user.wallpaper_url])
+  const uploadWall = async (file) => {
+    if (!file) return
+    if (!/^image\//.test(file.type)) return setErr("Pick a photo (JPG or PNG).")
+    setWallBusy(true); setErr("")
+    try {
+      const { blob } = await compressImage(file, 2200, 0.84)
+      const path = `${user.id}/wall-${Date.now()}.jpg`
+      const up = await supabase.storage.from(WALL_BUCKET).upload(path, blob, { contentType: "image/jpeg" })
+      if (up.error) throw up.error
+      const old = user.wallpaper_url
+      if (await saveMe({ wallpaper_url: path })) { if (old) await supabase.storage.from(WALL_BUCKET).remove([old]); flash("Wallpaper set. Check the Home screen.") }
+    } catch { setErr("Couldn't upload that photo. Try another one.") }
+    setWallBusy(false)
+  }
+  const removeWall = async () => {
+    const old = user.wallpaper_url
+    if (await saveMe({ wallpaper_url: "" })) { if (old) await supabase.storage.from(WALL_BUCKET).remove([old]); setWall(""); flash("Wallpaper removed.") }
+  }
+
+  // ── notifications
+  const sup = pushSupport()
+  const [deviceOn, setDeviceOn] = useState(null); const [busy, setBusy] = useState("")
+  useEffect(() => { devicePushOn().then(setDeviceOn) }, [])
+  const prefs = { ...NOTIFY_DEFAULTS, ...(user.notify_prefs || {}) }
+  const setPref = async (k, v) => { await saveMe({ notify_prefs: { ...(user.notify_prefs || {}), [k]: v } }) }
+  const turnOn = async () => {
+    setBusy("on"); setErr("")
+    try { await enablePush(user); setDeviceOn(true); await sendTest(true) } catch (e) { setErr(e.message) }
+    setBusy("")
+  }
+  const turnOff = async () => { setBusy("off"); await disablePush(); setDeviceOn(false); setBusy(""); flash("Notifications are off on this device.") }
+  const sendTest = async (quiet) => {
+    setBusy((b) => b || "test")
+    const { data, error } = await supabase.functions.invoke("notify", { body: { action: "test" } })
+    setBusy("")
+    if (error || data?.error) return setErr("Couldn't send a test. Try again.")
+    if (!quiet) flash(data.sent ? `Test sent to ${data.sent} device${data.sent === 1 ? "" : "s"}.` : "No devices are on yet.")
+    else if (data.sent) flash("Notifications are on. You should see a test alert now.")
+  }
+
+  const TYPES = [
+    ["announcements", "Announcements", "New posts from the office"],
+    ["schedule", "My schedule", "When you're put on the schedule or it changes"],
+    ["messages", "Direct and group messages", "Messages sent to you or a group you're in"],
+    ["channels", "Channel messages", "Every message in crew-wide channels (can be a lot)"],
+    ["timeoff", "Time off", user.is_admin ? "New requests from the crew, and answers to yours" : "When your request is approved or denied"],
+    ["suggestions", "Suggestion box", user.is_admin ? "New ideas from the crew, and updates on yours" : "When there's an update on an idea you posted"],
+  ]
+
+  return (
+    <div style={{ maxWidth: 720 }}>
+      <div style={s.pageHeader}><div><div style={s.pageTitle}>My settings</div><div style={s.pageSub}>These only change things for you.</div></div></div>
+      {err && <div style={s.alert("error")}>{err}</div>}
+      {msg && <div style={s.alert("success")}>{msg}</div>}
+
+      <Section icon="bell" title="Notifications" sub="Alerts on your phone or computer, even when the hub is closed.">
+        <div style={{ background: PANEL, border: `1px solid ${BORDER}`, borderRadius: 12, padding: 14, marginBottom: 14 }}>
+          <div style={{ fontWeight: 700, color: INK, fontSize: 14, marginBottom: 4 }}>This device: {deviceOn ? <span style={{ color: GD }}>on</span> : sup.permission === "denied" ? <span style={{ color: "var(--danger)" }}>blocked</span> : "off"}</div>
+          {sup.needsInstall ? (
+            <div style={{ fontSize: 13, color: TEXT, lineHeight: 1.6 }}>On iPhone, alerts only work from the Home Screen app:
+              <ol style={{ paddingLeft: 20, margin: "6px 0 0" }}><li>Tap the <b>Share</b> button in Safari.</li><li>Tap <b>Add to Home Screen</b>.</li><li>Open Empire Hub from the new icon and come back here.</li></ol></div>
+          ) : !sup.supported ? (
+            <div style={{ fontSize: 13, color: MUTED }}>This browser can't receive notifications. Use Chrome, Edge, or Safari on a computer, or the Home Screen app on a phone.</div>
+          ) : sup.permission === "denied" ? (
+            <div style={{ fontSize: 13, color: MUTED }}>Notifications are blocked for this site. Allow them in your browser or phone settings (Settings → Notifications → Empire Hub on iPhone), then come back and tap Turn on.</div>
+          ) : (
+            <div style={{ fontSize: 13, color: MUTED }}>{deviceOn ? "You'll get alerts here for the things turned on below." : "Turn on to get alerts on this device. Do this on each phone or computer you use."}</div>
+          )}
+          <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+            {!deviceOn && !sup.needsInstall && sup.supported && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "10px 18px", fontSize: 14 }} disabled={!!busy} onClick={turnOn}>{busy === "on" ? "Turning on…" : "Turn on notifications"}</button>}
+            {deviceOn && <button style={s.btnSecondary} disabled={!!busy} onClick={() => sendTest(false)}>{busy === "test" ? "Sending…" : "Send me a test"}</button>}
+            {deviceOn && <button style={s.btnGhost} disabled={!!busy} onClick={turnOff}>Turn off on this device</button>}
+          </div>
+        </div>
+        <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", color: MUTED, marginBottom: 4 }}>What to notify me about</div>
+        {TYPES.map(([k, label, hint]) => (
+          <div key={k} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 0", borderTop: `1px solid ${BG}` }}>
+            <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 700, color: INK, fontSize: 14 }}>{label}</div><div style={{ fontSize: 12.5, color: MUTED }}>{hint}</div></div>
+            <Toggle on={!!prefs[k]} onChange={(v) => setPref(k, v)} />
+          </div>
+        ))}
+      </Section>
+
+      <Section icon="moon" title="Appearance" sub="Light, dark, or follow your phone's setting.">
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+          {[["light", "Light", "sun"], ["dark", "Dark", "moon"], ["system", "Match my phone", "settings"]].map(([k, l, ic]) => {
+            const on = (user.theme || "light") === k
+            return (
+              <button key={k} onClick={() => setTheme(k)} style={{ border: `2px solid ${on ? G : BORDER}`, background: on ? GSOFT : SURFACE, borderRadius: 12, padding: "14px 8px", display: "flex", flexDirection: "column", alignItems: "center", gap: 8, color: on ? GD : TEXT, fontWeight: 700, fontSize: 13 }}>
+                <span style={{ width: 54, height: 36, borderRadius: 8, border: `1px solid ${BORDER}`, background: k === "dark" ? "#1B1B19" : k === "light" ? "#F4F4F1" : "linear-gradient(135deg, #F4F4F1 50%, #1B1B19 50%)", display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name={ic} size={16} color={k === "dark" ? "#6CC36C" : "#2E7D32"} /></span>
+                {l}
+              </button>
+            )
+          })}
+        </div>
+      </Section>
+
+      <Section icon="image" title="Home screen wallpaper" sub="Your own photo behind the Home screen. Only you see it.">
+        <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+          <div style={{ width: 150, height: 96, borderRadius: 12, border: `1px solid ${BORDER}`, overflow: "hidden", flexShrink: 0, background: wall ? `center / cover no-repeat url("${wall}")` : `radial-gradient(160px 70px at 20% 0%, rgba(74,160,74,.35), transparent 70%), ${INK_BG}`, display: "flex", alignItems: "flex-end", padding: 8 }}>
+            <span style={{ fontSize: 10, color: "#fff", fontWeight: 700, background: "rgba(0,0,0,.45)", padding: "2px 6px", borderRadius: 6 }}>{wall ? "Your photo" : "Default"}</span>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <label style={{ ...s.btnSecondary, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}><Icon name="upload" size={15} /> {wallBusy ? "Uploading…" : wall ? "Change photo" : "Upload a photo"}
+              <input type="file" accept="image/*" style={{ display: "none" }} disabled={wallBusy} onChange={(e) => { uploadWall(e.target.files[0]); e.target.value = "" }} /></label>
+            {wall && <button style={s.btnGhost} onClick={removeWall}>Use the default</button>}
+          </div>
+        </div>
+        <div style={{ fontSize: 12, color: FAINT, marginTop: 10 }}>Tip: a darker or less busy photo keeps the text easy to read.</div>
+      </Section>
+    </div>
+  )
+}

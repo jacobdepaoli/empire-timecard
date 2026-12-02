@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react"
 import { createPortal } from "react-dom"
 import { describe } from "./describe.js"
 import qrcode from "qrcode-generator"
-import { s, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL } from "../../theme.js"
+import { s, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, SURFACE } from "../../theme.js"
 import { Icon } from "../../ui.jsx"
 import { go } from "../../router.js"
 
@@ -107,7 +107,7 @@ export default function Labels({ items, cats, preselect = [] }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: 14, alignItems: "start" }}>
         <div style={{ ...s.card, padding: 0, overflow: "hidden", maxHeight: 560, overflowY: "auto" }}>
           {rows.map((i) => (
-            <div key={i.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px", borderBottom: `1px solid ${BG}`, background: picked[i.sku] ? GSOFT : "#fff" }}>
+            <div key={i.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px", borderBottom: `1px solid ${BG}`, background: picked[i.sku] ? GSOFT : SURFACE }}>
               <input type="checkbox" checked={!!picked[i.sku]} onChange={() => toggle(i.sku)} />
               <div style={{ flex: 1, minWidth: 0, cursor: "pointer" }} onClick={() => toggle(i.sku)}>
                 <div style={{ fontWeight: 700, color: INK, fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{describe(i)}</div>

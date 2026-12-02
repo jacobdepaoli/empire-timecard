@@ -1,7 +1,7 @@
 // ─── Messages: crew channels + private direct messages ──────────────────────
 import { useEffect, useMemo, useRef, useState } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, SURFACE, DANGER } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, SURFACE, DANGER, INK_BG } from "../../theme.js"
 import { Icon, Modal, Avatar } from "../../ui.jsx"
 import { go } from "../../router.js"
 import { uploadPhoto, signedUrls, timeAgo, compressImage } from "../../photos.js"
@@ -18,7 +18,7 @@ function ConvAvatar({ c, urls, size = 38 }) {
   if (url) return <img src={url} alt="" style={{ width: size, height: size, borderRadius: c.kind === "dm" ? "50%" : Math.round(size * 0.27), objectFit: "cover", flexShrink: 0, border: `1px solid ${BORDER}` }} />
   if (c.kind === "dm") return <Avatar name={c.other_name} src={c.other_photo} size={size} />
   return (
-    <div style={{ width: size, height: size, borderRadius: Math.round(size * 0.27), background: INK, color: "#6CC36C", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", fontSize: Math.round(size * 0.45), flexShrink: 0 }}>
+    <div style={{ width: size, height: size, borderRadius: Math.round(size * 0.27), background: INK_BG, color: "#6CC36C", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", fontSize: Math.round(size * 0.45), flexShrink: 0 }}>
       {c.kind === "channel" ? "#" : <Icon name="users" size={Math.round(size * 0.48)} color="#6CC36C" />}
     </div>
   )
@@ -184,7 +184,7 @@ function Conversation({ conv, user, height, wide, onRead, photoUrls, onChanged }
 
       <div style={{ borderTop: `1px solid ${BG}`, padding: 10 }}>
         {err && <div style={{ ...s.alert("error"), marginBottom: 8 }}>{err}</div>}
-        {files.length > 0 && <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>{files.map((f, i) => <div key={i} style={{ position: "relative" }}><img src={previews[i]} alt="" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 8 }} /><button onClick={() => setFiles((x) => x.filter((_, k) => k !== i))} style={{ position: "absolute", top: -6, right: -6, width: 20, height: 20, borderRadius: 10, border: "none", background: INK, padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="x" size={11} color="#fff" /></button></div>)}</div>}
+        {files.length > 0 && <div style={{ display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>{files.map((f, i) => <div key={i} style={{ position: "relative" }}><img src={previews[i]} alt="" style={{ width: 56, height: 56, objectFit: "cover", borderRadius: 8 }} /><button onClick={() => setFiles((x) => x.filter((_, k) => k !== i))} style={{ position: "absolute", top: -6, right: -6, width: 20, height: 20, borderRadius: 10, border: "none", background: INK_BG, padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="x" size={11} color="#fff" /></button></div>)}</div>}
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
           <label title="Add photo" style={{ ...s.btnSecondary, padding: "10px 11px", cursor: "pointer", display: "flex" }}><Icon name="camera" size={17} /><input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { setFiles((x) => [...x, ...Array.from(e.target.files)].slice(0, 6)); e.target.value = "" }} /></label>
           <textarea rows={1} value={body} onChange={(e) => setBody(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && wide) { e.preventDefault(); send() } }}

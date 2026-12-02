@@ -2,7 +2,7 @@
 // Everything saves straight to the hub; a count typed in the grid is recorded as a count at the chosen location.
 import { useEffect, useMemo, useRef, useState } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, SURFACE, WARN, WSOFT, DANGER } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, SURFACE, WARN, WSOFT, DANGER, INK_BG } from "../../theme.js"
 import { Icon, Modal } from "../../ui.jsx"
 import { go } from "../../router.js"
 import useNarrow from "./useNarrow.js"
@@ -177,7 +177,7 @@ export default function Manage({ user, onChanged }) {
   const shown = rows.slice(0, limit)
   const locName = locations.find((l) => l.id === countAt)?.name || "location"
   const cell = { ...s.input, padding: "6px 8px", fontSize: 13, borderRadius: 7, minWidth: 0 }
-  const th = { ...s.th, whiteSpace: "nowrap", position: "sticky", top: 0, background: "#fff", zIndex: 1 }
+  const th = { ...s.th, whiteSpace: "nowrap", position: "sticky", top: 0, background: SURFACE, zIndex: 1 }
 
   return (
     <div>
@@ -345,7 +345,7 @@ export default function Manage({ user, onChanged }) {
       {rows.length > limit && <div style={{ textAlign: "center", marginTop: 10 }}><button style={s.btnSecondary} onClick={() => setLimit((l) => l + PAGE)}>Show {Math.min(PAGE, rows.length - limit)} more ({rows.length - limit} left)</button></div>}
 
       {(dirty > 0 || saving) && (
-        <div style={{ position: "sticky", bottom: narrow ? "calc(88px + env(safe-area-inset-bottom))" : 12, marginTop: 12, zIndex: 5, display: "flex", alignItems: "center", gap: 10, background: INK, color: "#fff", borderRadius: 14, padding: "12px 16px", boxShadow: "0 12px 30px rgba(0,0,0,.25)", flexWrap: "wrap" }}>
+        <div style={{ position: "sticky", bottom: narrow ? "calc(88px + env(safe-area-inset-bottom))" : 12, marginTop: 12, zIndex: 5, display: "flex", alignItems: "center", gap: 10, background: INK_BG, color: "#fff", borderRadius: 14, padding: "12px 16px", boxShadow: "0 12px 30px rgba(0,0,0,.25)", flexWrap: "wrap" }}>
           <span style={{ flex: 1, fontWeight: 700, fontSize: 14 }}>{saving || `${dirty} item${dirty === 1 ? "" : "s"} changed`}</span>
           {!saving && <button style={{ ...s.btnGhost, color: "#ddd" }} onClick={() => { setEdits({}); setRowErr({}) }}>Discard</button>}
           <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 20px" }} onClick={save} disabled={!!saving}>{saving ? "Saving…" : "Save changes"}</button>
@@ -546,7 +546,7 @@ function CategoriesModal({ isSuper, cats, items, onClose, onChanged }) {
       <div style={{ border: `1px solid ${BORDER}`, borderRadius: 12, overflow: "hidden", marginBottom: 16 }}>
         {cats.map((c) => (
           <div key={c.name} style={{ borderBottom: `1px solid ${BG}` }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", cursor: "pointer", background: open === c.name ? PANEL : "#fff" }} onClick={() => { setOpen(open === c.name ? "" : c.name); setRenaming(null); setNewSub("") }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 12px", cursor: "pointer", background: open === c.name ? PANEL : SURFACE }} onClick={() => { setOpen(open === c.name ? "" : c.name); setRenaming(null); setNewSub("") }}>
               <span style={{ display: "inline-flex", transform: open === c.name ? "rotate(90deg)" : "none", transition: "transform .15s" }}><Icon name="chevron" size={14} color={FAINT} /></span>
               {renaming && renaming.cat === c.name && renaming.sub == null
                 ? <span onClick={(e) => e.stopPropagation()}>{renameBox()}</span>

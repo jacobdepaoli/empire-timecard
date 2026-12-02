@@ -8,6 +8,8 @@ import { go } from "./router.js"
 import { duration } from "./util.js"
 import { TOOLS } from "./tools/registry.js"
 import { upcomingCelebrations } from "./tools/crew/Crew.jsx"
+import { wallpaperUrl } from "./settings.jsx"
+import { pushSupport, enablePush } from "./push.js"
 
 const wrap = { maxWidth: 1040, margin: "0 auto", padding: "0 clamp(14px,4vw,28px)" }
 
@@ -16,6 +18,7 @@ function TopBar({ user, children, onLogout }) {
     <div style={{ background: SIDE, position: "sticky", top: 0, zIndex: 50, paddingTop: "env(safe-area-inset-top)" }}>
       <div style={{ ...wrap, display: "flex", alignItems: "center", gap: 12, height: 60 }}>
         <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 10 }}>{children}</div>
+        <button onClick={() => go("settings")} title="My settings" style={{ background: "transparent", border: "none", padding: 6, display: "flex" }}><Icon name="settings" size={19} color={SIDE_MUTED} /></button>
         <button onClick={() => go("profile")} title="My profile" style={{ background: "transparent", border: "none", padding: 0, display: "flex", alignItems: "center", gap: 8, color: "#fff" }}>
           <Avatar name={user.name} src={user.photo_url} size={32} />
         </button>
@@ -50,6 +53,14 @@ export function Home({ user, onLogout }) {
   const [badges, setBadges] = useState({})
   const [unread, setUnread] = useState(null)   // newest unconfirmed announcement
   const [celebs, setCelebs] = useState([])
+  const [wall, setWall] = useState("")
+  useEffect(() => { let on = true; wallpaperUrl(user.wallpaper_url).then((u) => on && setWall(u)); return () => { on = false } }, [user.wallpaper_url])
+  // One-time prompt to turn on alerts on this device (dismissable).
+  const sup = pushSupport()
+  const [askPush, setAskPush] = useState(() => { try { return !localStorage.getItem("eh-push-asked") && (sup.needsInstall || (sup.supported && sup.permission === "default")) } catch { return false } })
+  const [pushErr, setPushErr] = useState("")
+  const dismissPush = () => { try { localStorage.setItem("eh-push-asked", "1") } catch { /* */ } setAskPush(false) }
+  const turnOnPush = async () => { setPushErr(""); try { await enablePush(user); dismissPush() } catch (e) { setPushErr(e.message) } }
 
   useEffect(() => {
     let alive = true
@@ -91,9 +102,14 @@ export function Home({ user, onLogout }) {
   const tools = TOOLS.filter((t) => (!t.adminOnly || user.is_admin) && (!t.superOnly || user.is_super) && (!t.allow || t.allow(user)))
 
   return (
-    <div style={{ minHeight: "100vh", background: BG }}>
+    <div style={{ minHeight: "100vh", background: wall ? "transparent" : BG, position: "relative" }}>
+      {wall && <>
+        <div aria-hidden style={{ position: "fixed", inset: 0, zIndex: 0, background: `center / cover no-repeat url("${wall}")` }} />
+        <div aria-hidden style={{ position: "fixed", inset: 0, zIndex: 0, background: "linear-gradient(180deg, rgba(0,0,0,.45) 0%, rgba(0,0,0,.18) 40%, rgba(0,0,0,.35) 100%)" }} />
+      </>}
+      <div style={{ position: "relative", zIndex: 1 }}>
       <TopBar user={user} onLogout={onLogout}><Logo height={44} variant="dark" /></TopBar>
-      <div style={{ background: `radial-gradient(700px 260px at 15% 0%, rgba(74,160,74,.22), transparent 70%), ${SIDE}`, paddingBottom: 54 }}>
+      <div style={{ background: wall ? "transparent" : `radial-gradient(700px 260px at 15% 0%, rgba(74,160,74,.22), transparent 70%), ${SIDE}`, paddingBottom: 54 }}>
         <div style={{ ...wrap, paddingTop: 18 }}>
           <div style={{ color: "#fff", fontSize: "clamp(24px,5vw,32px)", fontWeight: 800, letterSpacing: "-.6px" }}>{user.id === CANDACE ? "I love the shit out of you, Candace" : `${greeting()}, ${first}`}</div>
           <div style={{ color: SIDE_MUTED, fontSize: 14, marginTop: 4 }}>{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</div>
@@ -101,6 +117,21 @@ export function Home({ user, onLogout }) {
       </div>
 
       <div style={{ ...wrap, marginTop: -36, paddingBottom: "calc(48px + env(safe-area-inset-bottom))" }}>
+        {askPush && (
+          <div style={{ ...s.card, display: "flex", alignItems: "center", gap: 14, borderLeft: `4px solid ${G}`, marginBottom: 16, flexWrap: "wrap" }}>
+            <div style={{ width: 42, height: 42, borderRadius: 12, background: GSOFT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon name="bell" size={20} color={GD} /></div>
+            <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+              <div style={{ fontWeight: 800, color: INK, fontSize: 15 }}>Get alerts on this {sup.ios ? "phone" : "device"}</div>
+              <div style={{ fontSize: 13, color: MUTED }}>{sup.needsInstall ? "On iPhone: tap Share → Add to Home Screen, then open Empire Hub from that icon to turn on alerts." : "Announcements, your schedule, and messages, even when the hub is closed."}</div>
+              {pushErr && <div style={{ fontSize: 12.5, color: "var(--danger)", marginTop: 4 }}>{pushErr}</div>}
+            </div>
+            <div style={{ display: "flex", gap: 6 }}>
+              {!sup.needsInstall && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 16px", fontSize: 14 }} onClick={turnOnPush}>Turn on</button>}
+              <button style={s.btnGhost} onClick={dismissPush}>{sup.needsInstall ? "Got it" : "Not now"}</button>
+            </div>
+          </div>
+        )}
+
         {unread && (
           <div className="lift" onClick={() => go("announcements")} style={{ ...s.card, cursor: "pointer", display: "flex", alignItems: "center", gap: 14, borderLeft: `4px solid ${G}`, marginBottom: 16 }}>
             <div style={{ width: 42, height: 42, borderRadius: 12, background: GSOFT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon name="megaphone" size={20} color={GD} /></div>
@@ -147,8 +178,9 @@ export function Home({ user, onLogout }) {
           })}
         </div>
 
-        <div style={{ textAlign: "center", fontSize: 11, color: FAINT, marginTop: 32, letterSpacing: "1.5px", textTransform: "uppercase" }}>{BRAND.company} {BRAND.tagline}</div>
-        <div style={{ textAlign: "center", fontSize: 9.5, color: G, marginTop: 4, letterSpacing: "1.2px", fontWeight: 700 }}>Powered By DePaoli</div>
+        <div style={{ textAlign: "center", fontSize: 11, color: wall ? "rgba(255,255,255,.85)" : FAINT, marginTop: 32, letterSpacing: "1.5px", textTransform: "uppercase", textShadow: wall ? "0 1px 3px rgba(0,0,0,.7)" : "none" }}>{BRAND.company} {BRAND.tagline}</div>
+        <div style={{ textAlign: "center", fontSize: 9.5, color: wall ? GLIGHT : G, marginTop: 4, letterSpacing: "1.2px", fontWeight: 700, textShadow: wall ? "0 1px 3px rgba(0,0,0,.7)" : "none" }}>Powered By DePaoli</div>
+      </div>
       </div>
     </div>
   )

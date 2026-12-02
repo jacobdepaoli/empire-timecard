@@ -1,15 +1,19 @@
 // ─── Design system — Empire Electric (black / white / #4AA04A) ───────────────
-export const G = "#4AA04A"        // Empire green (logo bolt)
-export const GD = "#2E7D32"       // deep green — for text/icons on white (AA contrast)
-export const GSOFT = "#EAF5EA"    // green tint background
-export const INK = "#1C1B17"      // Empire black (logo tile)
-export const TEXT = "#24231F"
-export const MUTED = "#5F5F5F"     // logo tagline gray
-export const FAINT = "#9B9B97"
-export const BORDER = "#E6E6E2"   // soft warm-gray border
-export const BG = "#F4F4F1"       // off-white app background
-export const SURFACE = "#ffffff"
-export const PANEL = "#F7F8F5"    // faint panel
+// Surface and text colors are CSS variables so each person can pick light or dark mode
+// (html[data-theme="dark"]). Brand green and the dark chrome (top bar, tiles) are the same in both.
+export const G = "#4AA04A"           // Empire green (logo bolt)
+export const GD = "var(--gd)"        // deep green for text/icons on the page (AA contrast)
+export const GSOFT = "var(--gsoft)"  // green tint background
+export const INK = "var(--ink)"      // headings and strong text (near-black in light mode, near-white in dark)
+export const INK_BG = "var(--chip)"  // Empire black as a background (tiles, selected chips): dark in both modes, a bit lighter in dark mode so it stands out
+export const INFO = "var(--info)"     // blue for "planned"/"reply" badges
+export const TEXT = "var(--text)"
+export const MUTED = "var(--muted)"
+export const FAINT = "var(--faint)"
+export const BORDER = "var(--border)"
+export const BG = "var(--bg)"         // app background
+export const SURFACE = "var(--surface)"  // cards, inputs, modals
+export const PANEL = "var(--panel)"    // faint panel
 // Dark chrome (sidebar / mobile tab bar / login backdrop)
 export const SIDE = "#1C1B17"
 export const SIDE_2 = "#2A2A2A"     // logo dark-variant tile
@@ -17,15 +21,23 @@ export const SIDE_TEXT = "#D9DAD5"
 export const SIDE_MUTED = "#8E8F89"
 export const SIDE_LINE = "rgba(255,255,255,.08)"
 export const GLIGHT = "#6CC36C"     // green that reads on the dark sidebar
-export const DANGER = "#c0392b"
-export const DSOFT = "#fdecea"
-export const WARN = "#b9770a"
-export const WSOFT = "#fdf3e3"
+export const DANGER = "var(--danger)"
+export const DSOFT = "var(--dsoft)"
+export const WARN = "var(--warn)"
+export const WSOFT = "var(--wsoft)"
+
+const LIGHT_VARS = `--bg:#F4F4F1;--surface:#ffffff;--panel:#F7F8F5;--border:#E6E6E2;--ink:#1C1B17;--text:#24231F;--muted:#5F5F5F;--faint:#9B9B97;
+  --gd:#2E7D32;--gsoft:#EAF5EA;--danger:#c0392b;--dsoft:#fdecea;--warn:#b9770a;--wsoft:#fdf3e3;--thumb:#cfd0cb;--hoverline:#d6dcd3;--chip:#1C1B17;--info:#1d4ed8;`
+const DARK_VARS = `--bg:#111110;--surface:#1B1B19;--panel:#232320;--border:#34342F;--ink:#F2F2EE;--text:#E2E2DC;--muted:#A6A69F;--faint:#77776F;
+  --gd:#74C874;--gsoft:#1C2E1D;--danger:#F0786C;--dsoft:#3A1F1C;--warn:#E3A84A;--wsoft:#382B15;--thumb:#3d3d38;--hoverline:#45453f;--chip:#4A4A43;--info:#8AB0FF;`
 
 export const css = `
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
 
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root { ${LIGHT_VARS} color-scheme: light; }
+  html[data-theme="dark"] { ${DARK_VARS} color-scheme: dark; }
+  html[data-theme="dark"] img.eh-on-light { filter: invert(1) hue-rotate(180deg); }
 
   html, body, #root { min-height: 100%; background: ${BG}; }
   body {
@@ -44,7 +56,7 @@ export const css = `
   }
 
   ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-thumb { background: #cfd0cb; border-radius: 99px; border: 2px solid ${BG}; }
+  ::-webkit-scrollbar-thumb { background: var(--thumb); border-radius: 99px; border: 2px solid ${BG}; }
   ::-webkit-scrollbar-thumb:hover { background: #b6b7b1; }
 
   input, select, textarea, button { font-family: inherit; color: ${TEXT}; -webkit-tap-highlight-color: transparent; }
@@ -61,7 +73,7 @@ export const css = `
 
   /* clickable cards lift slightly */
   .lift { transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
-  .lift:hover { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(16,24,40,.10); border-color: #d6dcd3; }
+  .lift:hover { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(16,24,40,.10); border-color: var(--hoverline); }
   /* home screen icon tiles: raised, lit from above */
   .tile3d { position: relative; width: 50px; height: 50px; border-radius: 15px; display: flex; align-items: center; justify-content: center;
     background: linear-gradient(160deg, #3a3933 0%, #1c1b17 55%, #0e0e0c 100%);
@@ -123,7 +135,7 @@ export const css = `
   /* ════════════════════════════════════════════════════════════
      T&M DOCUMENT — print-perfect, field service work order
      ════════════════════════════════════════════════════════════ */
-  .tm-doc { background:#fff; color:#111; padding:18px 30px 30px; font-size:14px; }
+  .tm-doc { ${LIGHT_VARS} color-scheme: light; background:#fff; color:#111; padding:18px 30px 30px; font-size:14px; }
   .tm-header { display:flex; align-items:center; justify-content:space-between;
     border-bottom:3px solid ${G}; padding-bottom:8px; margin-bottom:14px; gap:16px; }
   .tm-brand-mark { height:96px; max-width:380px; width:auto; object-fit:contain; }
@@ -212,8 +224,8 @@ export const s = {
   btnPrimary: { width: "100%", background: greenGrad, color: "#fff", border: "none", borderRadius: 11, padding: "12px 16px", fontWeight: 800, fontSize: 15, boxShadow: "0 8px 20px rgba(74,160,74,.28)" },
   btnSecondary: { background: SURFACE, color: TEXT, border: `1px solid ${BORDER}`, borderRadius: 11, padding: "9px 15px", fontWeight: 650, fontSize: 13, boxShadow: shadowSm },
   btnGhost: { background: "transparent", color: MUTED, border: "none", padding: "8px 12px", fontWeight: 600, fontSize: 13, borderRadius: 8 },
-  btnDanger: { background: DSOFT, color: DANGER, border: `1px solid #f3c9c4`, borderRadius: 8, padding: "8px 14px", fontWeight: 600, fontSize: 13 },
-  btnWarn: { background: WSOFT, color: WARN, border: `1px solid #f0dcb4`, borderRadius: 8, padding: "8px 14px", fontWeight: 600, fontSize: 13 },
+  btnDanger: { background: DSOFT, color: DANGER, border: `1px solid color-mix(in srgb, ${DANGER} 28%, transparent)`, borderRadius: 8, padding: "8px 14px", fontWeight: 600, fontSize: 13 },
+  btnWarn: { background: WSOFT, color: WARN, border: `1px solid color-mix(in srgb, ${WARN} 28%, transparent)`, borderRadius: 8, padding: "8px 14px", fontWeight: 600, fontSize: 13 },
 
   // Layout
   layout: { display: "flex", minHeight: "100vh" },
@@ -241,9 +253,9 @@ export const s = {
   clockTime: { fontSize: "clamp(38px,7vw,60px)", fontWeight: 700, color: INK, letterSpacing: "-2px", marginBottom: 6, whiteSpace: "nowrap" },
   clockDate: { fontSize: 14, color: MUTED, marginBottom: 26 },
   btnClockIn: { background: greenGrad, color: "#fff", border: "none", borderRadius: 15, padding: "18px 40px", fontWeight: 900, fontSize: 18, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 10, width: "100%", boxShadow: "0 12px 28px rgba(74,160,74,.30)" },
-  btnClockOut: { background: DSOFT, color: DANGER, border: `1px solid #f0c4bd`, borderRadius: 14, padding: "18px 40px", fontWeight: 900, fontSize: 18, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 10, width: "100%" },
+  btnClockOut: { background: DSOFT, color: DANGER, border: `1px solid color-mix(in srgb, ${DANGER} 28%, transparent)`, borderRadius: 14, padding: "18px 40px", fontWeight: 900, fontSize: 18, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 10, width: "100%" },
 
-  badge: (color, soft) => ({ display: "inline-block", padding: "2px 9px", borderRadius: 999, fontSize: 11, fontWeight: 700, background: soft || (color + "1a"), color, letterSpacing: ".2px", whiteSpace: "nowrap" }),
+  badge: (color, soft) => ({ display: "inline-block", padding: "2px 9px", borderRadius: 999, fontSize: 11, fontWeight: 700, background: soft || `color-mix(in srgb, ${color} 12%, transparent)`, color, letterSpacing: ".2px", whiteSpace: "nowrap" }),
 
   table: { width: "100%", borderCollapse: "collapse" },
   th: { textAlign: "left", fontSize: 11, fontWeight: 700, color: MUTED, textTransform: "uppercase", letterSpacing: ".4px", padding: "9px 12px", borderBottom: `1px solid ${BORDER}` },
@@ -255,5 +267,5 @@ export const s = {
   alert: (type) => ({ padding: "10px 14px", borderRadius: 10, fontSize: 13, marginBottom: 14, fontWeight: 500,
     background: type === "success" ? GSOFT : type === "warning" ? WSOFT : DSOFT,
     color: type === "success" ? GD : type === "warning" ? WARN : DANGER,
-    border: `1px solid ${type === "success" ? "#cfe6ad" : type === "warning" ? "#f0dcb4" : "#f3c9c4"}` }),
+    border: `1px solid color-mix(in srgb, ${type === "success" ? GD : type === "warning" ? WARN : DANGER} 28%, transparent)` }),
 }

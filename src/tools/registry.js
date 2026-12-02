@@ -19,6 +19,7 @@ import Offers from "./offers/Offers.jsx"
 import Proposals from "./proposals/Proposals.jsx"
 import Customers from "./customers/Customers.jsx"
 import Plans from "./plans/Plans.jsx"
+import Suggestions from "./suggestions/Suggestions.jsx"
 
 export const TOOLS = [
   { id: "timecard",      name: "TimeCard",      icon: "clock",     desc: "Clock in and out, timecards, T&M sheets", component: TimeCardTool, fullScreen: true },
@@ -30,6 +31,7 @@ export const TOOLS = [
   { id: "plans",         name: "Plans & Files", icon: "layers",    desc: "Plan sets, specs, and submittals for each job", component: Plans, allow: (u) => u.is_admin || u.can_view_plans },
   { id: "resources",     name: "Resources",     icon: "folder",    desc: "Safety docs, forms, spec sheets, links",  component: Resources },
   { id: "timeoff",       name: "Time Off",      icon: "sun",       desc: "Request days off, see approvals",         component: TimeOff },
+  { id: "suggestions",   name: "Suggestion Box", icon: "bulb",     desc: "Ideas to make the hub and the job better", component: Suggestions },
   { id: "proposals",     name: "Proposals",     icon: "file",      desc: "Walkthrough and email-lead proposals with AI pricing", component: Proposals, adminOnly: true, allow: (u) => u.is_super || u.can_propose },
   { id: "customers",     name: "Customers",     icon: "contact",   desc: "Customers, GCs, vendors, W\u20119s, and insurance", component: Customers, adminOnly: true },
   { id: "offers",        name: "Offers",        icon: "file",      desc: "Employment offer letters: build, send, e-sign", component: Offers, adminOnly: true },

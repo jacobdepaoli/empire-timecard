@@ -2,7 +2,7 @@
 // Anyone can post notes and photos; everyone can like and comment.
 import { useEffect, useMemo, useState } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, WARN, DANGER } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, WARN, DANGER, INK_BG, SURFACE } from "../../theme.js"
 import { Icon, Avatar } from "../../ui.jsx"
 import { Jobs } from "../timecard/TimeCard.jsx"
 import { go } from "../../router.js"
@@ -116,7 +116,7 @@ function Composer({ user, jobId, onPosted }) {
           {files.map((f, i) => (
             <div key={i} style={{ position: "relative" }}>
               <img src={previews[i]} alt="" style={{ width: 68, height: 68, objectFit: "cover", borderRadius: 10, border: `1px solid ${BORDER}` }} />
-              <button onClick={() => setFiles((cur) => cur.filter((_, k) => k !== i))} style={{ position: "absolute", top: -6, right: -6, width: 22, height: 22, borderRadius: 11, border: "none", background: INK, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}><Icon name="x" size={12} color="#fff" /></button>
+              <button onClick={() => setFiles((cur) => cur.filter((_, k) => k !== i))} style={{ position: "absolute", top: -6, right: -6, width: 22, height: 22, borderRadius: 11, border: "none", background: INK_BG, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}><Icon name="x" size={12} color="#fff" /></button>
             </div>
           ))}
         </div>
@@ -192,7 +192,7 @@ function CommentThread({ updateId, comments, user, onChange }) {
       {comments.map((c) => (
         <div key={c.id} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
           <Avatar name={c.author_name} size={26} />
-          <div style={{ flex: 1, background: "#fff", border: `1px solid ${BORDER}`, borderRadius: 12, padding: "7px 11px" }}>
+          <div style={{ flex: 1, background: SURFACE, border: `1px solid ${BORDER}`, borderRadius: 12, padding: "7px 11px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, gap: 8 }}><strong style={{ color: INK }}>{c.author_name}</strong><span style={{ color: FAINT }}>{timeAgo(c.created_at)}</span></div>
             <div style={{ fontSize: 14, color: TEXT, whiteSpace: "pre-wrap" }}>{c.body}</div>
           </div>

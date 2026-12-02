@@ -1,7 +1,7 @@
 // ─── Announcements: admins post; everyone confirms ("Got it") and comments ───
 import { useEffect, useState } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, WARN, WSOFT, DANGER } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, WARN, WSOFT, DANGER, SURFACE } from "../../theme.js"
 import { Icon, Modal, Avatar, pushNotification } from "../../ui.jsx"
 import { timeAgo } from "../../photos.js"
 import { fmtDateTime } from "../../util.js"
@@ -21,7 +21,7 @@ async function openFile(f) {
 
 function FileChip({ f, onClick, onRemove }) {
   return (
-    <div onClick={onClick} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", border: `1px solid ${BORDER}`, borderRadius: 12, background: "#fff", cursor: onClick ? "pointer" : "default", minWidth: 0 }}>
+    <div onClick={onClick} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", border: `1px solid ${BORDER}`, borderRadius: 12, background: SURFACE, cursor: onClick ? "pointer" : "default", minWidth: 0 }}>
       <div style={{ width: 36, height: 36, borderRadius: 9, background: GSOFT, color: GD, fontSize: 10, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{ext(f.name)}</div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 14, fontWeight: 700, color: INK, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
@@ -184,7 +184,7 @@ function Comments({ a, user, onChange }) {
       {list.map((c) => (
         <div key={c.id} style={{ display: "flex", gap: 10, marginBottom: 10 }}>
           <Avatar name={c.author_name} size={28} />
-          <div style={{ flex: 1, background: "#fff", border: `1px solid ${BORDER}`, borderRadius: 12, padding: "8px 12px" }}>
+          <div style={{ flex: 1, background: SURFACE, border: `1px solid ${BORDER}`, borderRadius: 12, padding: "8px 12px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12 }}><strong style={{ color: INK }}>{c.author_name}</strong><span style={{ color: FAINT }}>{timeAgo(c.created_at)}</span></div>
             <div style={{ fontSize: 14, color: TEXT, whiteSpace: "pre-wrap", marginTop: 2 }}>{c.body}</div>
           </div>

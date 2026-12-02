@@ -6,7 +6,7 @@
 // Routes: #/proposals · #/proposals/<id> · #/proposals/settings
 import { useEffect, useMemo, useRef, useState } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, MUTED, FAINT, BORDER, PANEL, WARN, WSOFT, DANGER } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, MUTED, FAINT, BORDER, PANEL, WARN, WSOFT, DANGER, INK_BG, SURFACE } from "../../theme.js"
 import { Icon, Modal } from "../../ui.jsx"
 import { go } from "../../router.js"
 import { renderProposalHTML, previewProposalHTML, proposalAssets, computeProposal, lineAmount, lineHours, materialUnitPrice, money, DIFFICULTY, PREPARERS } from "./proposalTemplate.js"
@@ -81,7 +81,7 @@ function List({ user }) {
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {[["open", "Open"], ["review", `Needs approval${mine ? ` (${mine})` : ""}`], ["accepted", "Accepted"], ["all", "All"], ["inbox", "Inbox"]].map(([k, l]) => (
-            <button key={k} onClick={() => setFilter(k)} style={{ ...s.btnGhost, background: filter === k ? INK : "transparent", color: filter === k ? "#fff" : INK, borderRadius: 20, padding: "6px 14px", fontSize: 13 }}>{l}</button>
+            <button key={k} onClick={() => setFilter(k)} style={{ ...s.btnGhost, background: filter === k ? INK_BG : "transparent", color: filter === k ? "#fff" : INK, borderRadius: 20, padding: "6px 14px", fontSize: 13 }}>{l}</button>
           ))}
         </div>
         <div style={{ display: "flex", gap: 8 }}>
@@ -113,7 +113,7 @@ function List({ user }) {
 
 
 // ─── Inbox: what the info@ bot did with each email ───────────────────────────
-const KIND = { lead: ["Lead", GD, GSOFT], acceptance: ["Looks like a yes", GD, GSOFT], reply: ["Reply", "#1d4ed8", "#e8efff"], other: ["Other", MUTED, "#eef0f2"], skipped: ["Skipped", FAINT, "#f1f1ef"], error: ["Problem", DANGER, "#fdecea"], pending: ["Working", WARN, WSOFT] }
+const KIND = { lead: ["Lead", GD, GSOFT], acceptance: ["Looks like a yes", GD, GSOFT], reply: ["Reply", "var(--info)", null], other: ["Other", MUTED, "#eef0f2"], skipped: ["Skipped", FAINT, "#f1f1ef"], error: ["Problem", DANGER, "#fdecea"], pending: ["Working", WARN, WSOFT] }
 // Shown wherever the lead inbox isn't connected yet. info@ can use its own Google app (made while signed
 // in as info@) or share admin@'s. Then: add the redirect address to that app, and Connect (Jacob only).
 function ConnectInbox({ st, user, onError, onChanged }) {
@@ -360,7 +360,7 @@ function Editor({ user, id }) {
       {p.reply_flag && ["sent", "viewed"].includes(p.status) && (
         <div style={{ ...s.alert("success"), lineHeight: 1.5 }}>
           <b>{p.reply_flag.from_name || p.reply_flag.from} replied and it reads like a yes.</b> {p.reply_flag.summary}
-          <div style={{ fontSize: 12, color: INK, background: "#fff", borderRadius: 8, padding: "8px 10px", margin: "8px 0", whiteSpace: "pre-wrap", maxHeight: 140, overflow: "auto" }}>{p.reply_flag.excerpt}</div>
+          <div style={{ fontSize: 12, color: INK, background: SURFACE, borderRadius: 8, padding: "8px 10px", margin: "8px 0", whiteSpace: "pre-wrap", maxHeight: 140, overflow: "auto" }}>{p.reply_flag.excerpt}</div>
           <div style={{ display: "flex", gap: 8 }}>
             {user.is_super && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "8px 16px", fontSize: 13 }} disabled={!!busy} onClick={() => window.confirm("Confirm this proposal is accepted? This creates the job and job number.") && act("confirm_accept", {}, "Accepted. The job was created.")}>Confirm acceptance</button>}
             <button style={s.btnSecondary} disabled={!!busy} onClick={() => act("dismiss_flag", {}, "Flag cleared.")}>Not a yes</button>
