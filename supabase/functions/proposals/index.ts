@@ -189,7 +189,7 @@ function systemPrompt(s: any, units: any[], items: any[]) {
   return `You are the estimator for Empire Electric & Integrated Technologies, a licensed (C-2) electrical and low-voltage contractor in Sparks/Reno, Nevada, serving homeowners and general contractors. You turn job walkthrough notes or customer emails into a proposal.
 
 How pricing works (the server does all math; you only choose items and quantities):
-- Labor: use a labor unit CODE from the list with a quantity. Hours per unit are already set. Only if nothing fits, give hours_each and keep it realistic for one electrician.
+- Labor: use a labor unit CODE from the list with a quantity. Hours per unit are already set. Convert counts or footage to the listed unit before setting qty (250 ft with a per 100 ft unit is qty 2.5). Only if nothing fits, give hours_each and keep it realistic for one electrician.
 - Difficulty factor multiplies all labor: 1 = new work/open framing, 1.15 = finished space, 1.3 = old work/occupied/tight access, 1.5 = plaster, attic/crawl, heavy fishing.
 - Materials: prefer an inventory SKU. If nothing fits, describe the item and give est_hd_price (your best current Home Depot unit price). Include wire, boxes, connectors, breakers, fittings in realistic quantities.
 - Other: permits (use a $250 allowance for typical residential permits unless told otherwise), equipment rental, disposal.
@@ -214,10 +214,19 @@ async function runDraft(id: string, me: any, instruction: string) {
   try {
     const key = await getSecret("anthropic_api_key")
     if (!key) throw new Error("Add the Anthropic API key in Proposals → Settings first.")
-    const [{ data: units }, { data: items }] = await Promise.all([
-      db.from("labor_units").select("code,category,description,unit,hours").eq("active", true).order("category").order("code"),
+    const existingCodes = [...new Set<string>((p.groups || []).flatMap((group: any) =>
+      (group.lines || []).filter((line: any) => line.type === "labor" && line.code).map((line: any) => String(line.code).toUpperCase())
+    ))]
+    const jobText = [instruction, p.title, p.walk_notes, p.lead?.subject, p.lead?.body,
+      ...(p.groups || []).flatMap((group: any) => [group.name, ...(group.lines || []).map((line: any) => line.desc)]),
+    ].filter(Boolean).join("\n")
+    const [labor, inventory] = await Promise.all([
+      db.rpc("find_proposal_labor_units", { job_text: jobText, existing_codes: existingCodes }),
       db.from("inv_items").select("sku,name,size_rating,configuration,unit,unit_cost,sell_price").eq("active", true).order("sku"),
     ])
+    if (labor.error) throw new Error("Labor catalog lookup failed: " + labor.error.message)
+    if (inventory.error) throw new Error("Inventory lookup failed: " + inventory.error.message)
+    const units = labor.data || [], items = inventory.data || []
     const current = (p.groups || []).length ? JSON.stringify({ title: p.title, subtitle: p.subtitle, kind: p.kind, difficulty: p.difficulty, overview: p.overview, scope: p.scope, groups: p.groups, notes: p.notes, exclusions: p.exclusions, assumptions: p.assumptions, questions: p.questions }) : ""
     const history = (p.ai_log || []).slice(-8).map((m: any) => `${m.who}: ${m.text}`).join("\n")
     const user = [
