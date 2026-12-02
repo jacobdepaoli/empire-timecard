@@ -16,10 +16,10 @@
 //
 // Secrets (app_secrets): anthropic_api_key, gmail_* (shared with offers), pdf_key.
 import { createClient } from "npm:@supabase/supabase-js@2"
-// Shared modules are served from the hub site (public/shared/) and bundled at deploy time.
-// After editing src/tools/proposals/proposalTemplate.js: copy it to public/shared/, push, bump ?v=, redeploy.
-import { renderProposalHTML, proposalAssets, computeProposal, addDaysISO, longDate, money, PREPARERS } from "https://www.empireelectricnv.app/shared/proposalTemplate.js?v=888a1770-9bf04d4a"
-import { describe } from "https://www.empireelectricnv.app/shared/describe.js?v=888a1770-9bf04d4a"
+// proposalTemplate.js and describe.js are copies of src/tools/proposals/proposalTemplate.js and
+// src/tools/inventory/describe.js. After editing either, copy it here and redeploy.
+import { renderProposalHTML, proposalAssets, computeProposal, addDaysISO, longDate, money, PREPARERS } from "./proposalTemplate.js"
+import { describe } from "./describe.js"
 
 const SITE = "https://www.empireelectricnv.app"
 const REPLY_TO = "info@empireelectricnv.com"
