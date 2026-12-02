@@ -100,8 +100,17 @@ const fileName = (p: any, signed: boolean) => `${signed ? "Accepted " : ""}Empir
 // by the inbox bot and answers email leads in their original thread.
 type Account = "main" | "leads"
 const PREFIX: Record<Account, string> = { main: "gmail_", leads: "leads_" }
+// The leads (info@) connection may use its own Google app; if none is saved it shares admin@'s.
+async function googleClient(account: Account = "main") {
+  if (account === "leads") {
+    const [id, secret] = await Promise.all([getSecret("leads_client_id"), getSecret("leads_client_secret")])
+    if (id && secret) return { id, secret, own: true }
+  }
+  const [id, secret] = await Promise.all([getSecret("gmail_client_id"), getSecret("gmail_client_secret")])
+  return { id, secret, own: false }
+}
 async function gmailToken(account: Account = "main") {
-  const [id, secret, refresh] = await Promise.all([getSecret("gmail_client_id"), getSecret("gmail_client_secret"), getSecret(PREFIX[account] + "refresh_token")])
+  const [{ id, secret }, refresh] = await Promise.all([googleClient(account), getSecret(PREFIX[account] + "refresh_token")])
   if (!id || !secret || !refresh) throw new Error(account === "main" ? "Email isn't connected. Connect it in Offers → Email setup." : "The lead inbox isn't connected. Connect it in Proposals → Settings.")
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: id, client_secret: secret, refresh_token: refresh, grant_type: "refresh_token" }) })
   const j = await r.json()
@@ -768,8 +777,9 @@ async function pollInbox() {
 async function inboxAction(me: any, b: any) {
   switch (b.action) {
     case "inbox_status": {
-      const s = await loadSettings()
-      return json({ connected: !!(await getSecret("leads_refresh_token")), email: await getSecret("leads_email"), has_client: !!(await getSecret("gmail_client_id")),
+      const s = await loadSettings(); const gc = await googleClient("leads")
+      return json({ connected: !!(await getSecret("leads_refresh_token")), email: await getSecret("leads_email"), has_client: !!gc.id,
+        client_hint: gc.id ? gc.id.split("-")[0] : "", own_client: gc.own,
         redirect_uri: LEADS_REDIRECT, enabled: s.inbox_enabled, auto_draft: s.inbox_auto_draft, last_check: s.inbox_last_check, last_error: s.inbox_last_error })
     }
     case "inbox_check": return json(await pollInbox())
@@ -788,8 +798,21 @@ async function inboxAction(me: any, b: any) {
   }
   if (!me.is_super) return json({ error: "Only Jacob can change the lead inbox connection." }, 403)
   switch (b.action) {
+    case "inbox_set_client": {
+      // Use info@'s own Google app (pasted from Google Cloud → Credentials). Blank both to go back to admin@'s app.
+      const id = String(b.client_id || "").trim(), secret = String(b.client_secret || "").trim()
+      if (!id && !secret) { await db.from("app_secrets").delete().in("key", ["leads_client_id", "leads_client_secret"]) }
+      else {
+        if (!/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/i.test(id)) return json({ error: "That Client ID doesn't look right. It ends in .apps.googleusercontent.com." }, 400)
+        if (secret.length < 10) return json({ error: "Paste the client secret too (the copy button next to it in Google Cloud)." }, 400)
+        await setSecret("leads_client_id", id); await setSecret("leads_client_secret", secret)
+      }
+      // A connection made with the old app won't work with the new one.
+      await db.from("app_secrets").delete().in("key", ["leads_refresh_token", "leads_email", "leads_label_id", "leads_connected_at"])
+      return json({ ok: true })
+    }
     case "inbox_auth_url": {
-      const id = await getSecret("gmail_client_id")
+      const { id } = await googleClient("leads")
       if (!id) return json({ error: "Set up the Google app first (Offers → Email setup)." }, 400)
       const state = randomToken(24)
       await setSecret("leads_oauth_state", JSON.stringify({ state, at: Date.now() }))
@@ -813,8 +836,9 @@ async function leadsCallback(url: URL) {
   try { saved = JSON.parse(await getSecret("leads_oauth_state") || "{}") } catch { /* */ }
   if (!code || !state || state !== saved.state || Date.now() - (saved.at || 0) > 15 * 60 * 1000) return back("inbox=expired")
   await db.from("app_secrets").delete().eq("key", "leads_oauth_state")
+  const gc = await googleClient("leads")
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ code, client_id: await getSecret("gmail_client_id"), client_secret: await getSecret("gmail_client_secret"), redirect_uri: LEADS_REDIRECT, grant_type: "authorization_code" }) })
+    body: new URLSearchParams({ code, client_id: gc.id, client_secret: gc.secret, redirect_uri: LEADS_REDIRECT, grant_type: "authorization_code" }) })
   const j = await r.json()
   if (!r.ok || !j.refresh_token) { console.error("leads oauth", j); return back("inbox=failed") }
   let email = ""

@@ -114,26 +114,48 @@ function List({ user }) {
 
 // ─── Inbox: what the info@ bot did with each email ───────────────────────────
 const KIND = { lead: ["Lead", GD, GSOFT], acceptance: ["Looks like a yes", GD, GSOFT], reply: ["Reply", "#1d4ed8", "#e8efff"], other: ["Other", MUTED, "#eef0f2"], skipped: ["Skipped", FAINT, "#f1f1ef"], error: ["Problem", DANGER, "#fdecea"], pending: ["Working", WARN, WSOFT] }
-// Shown wherever the lead inbox isn't connected yet: the one Google step, then the Connect button (Jacob only).
-function ConnectInbox({ st, user, onError }) {
-  const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false)
-  const connect = async () => { setBusy(true); const r = await callProposals({ action: "inbox_auth_url" }); setBusy(false); if (r.error) onError(r.error); else location.href = r.url }
+// Shown wherever the lead inbox isn't connected yet. info@ can use its own Google app (made while signed
+// in as info@) or share admin@'s. Then: add the redirect address to that app, and Connect (Jacob only).
+function ConnectInbox({ st, user, onError, onChanged }) {
+  const [busy, setBusy] = useState(""); const [copied, setCopied] = useState(false)
+  const [edit, setEdit] = useState(false); const [cid, setCid] = useState(""); const [csec, setCsec] = useState("")
+  const connect = async () => { setBusy("connect"); const r = await callProposals({ action: "inbox_auth_url" }); setBusy(""); if (r.error) onError(r.error); else location.href = r.url }
+  const saveClient = async (clear) => {
+    setBusy("client"); const r = await callProposals({ action: "inbox_set_client", client_id: clear ? "" : cid.trim(), client_secret: clear ? "" : csec.trim() }); setBusy("")
+    if (r.error) return onError(r.error)
+    setEdit(false); setCid(""); setCsec(""); onChanged?.()
+  }
   const copy = async () => { try { await navigator.clipboard.writeText(st.redirect_uri); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch { /* */ } }
   if (!user.is_super) return <div style={{ ...s.card, color: MUTED, fontSize: 14 }}>The info@ lead inbox isn't connected yet. Jacob connects it.</div>
   return (
     <div style={{ ...s.card, borderLeft: `4px solid ${G}`, fontSize: 14, lineHeight: 1.6, color: INK }}>
       <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 8 }}>Connect info@ to start the inbox bot</div>
       <ol style={{ paddingLeft: 20, margin: "0 0 14px" }}>
-        <li style={{ marginBottom: 8 }}>In <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Google Cloud → Credentials</a>, open the same OAuth client you made for admin@. Under <b>Authorized redirect URIs</b>, click Add URI, paste this, and Save:
+        <li style={{ marginBottom: 10 }}><b>Google app.</b> {st.has_client
+            ? <>Using {st.own_client ? "info@'s own app" : "admin@'s app"}, Client ID starting <code style={{ background: PANEL, padding: "1px 5px", borderRadius: 4 }}>{st.client_hint}</code>.</>
+            : "None set yet."}{" "}
+          {!edit && <button style={{ ...s.btnGhost, fontSize: 13, padding: "2px 4px", color: GD, fontWeight: 700 }} onClick={() => setEdit(true)}>{st.own_client ? "Change" : "Use info@'s own app"}</button>}
+          {edit && (
+            <div style={{ background: PANEL, borderRadius: 10, padding: 12, marginTop: 6 }}>
+              <div style={{ fontSize: 13, color: MUTED, marginBottom: 8 }}>In Google Cloud → Credentials (signed in as info@), open the OAuth client and copy its Client ID and Client secret (use the copy button next to the secret).</div>
+              <input style={{ ...s.input, marginBottom: 8 }} placeholder="Client ID (…apps.googleusercontent.com)" value={cid} onChange={(e) => setCid(e.target.value)} />
+              <input style={{ ...s.input, marginBottom: 8 }} placeholder="Client secret" type="password" value={csec} onChange={(e) => setCsec(e.target.value)} />
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button style={{ ...s.btnPrimary, width: "auto", padding: "8px 16px", fontSize: 13 }} disabled={!!busy} onClick={() => saveClient(false)}>{busy === "client" ? "Saving…" : "Save"}</button>
+                <button style={{ ...s.btnSecondary, fontSize: 13 }} onClick={() => setEdit(false)}>Cancel</button>
+                {st.own_client && <button style={{ ...s.btnGhost, fontSize: 13 }} disabled={!!busy} onClick={() => saveClient(true)}>Go back to admin@'s app</button>}
+              </div>
+            </div>
+          )}</li>
+        <li style={{ marginBottom: 10 }}>In <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Google Cloud → Credentials</a>, open <b>that same</b> OAuth client{st.client_hint ? <> (ID starts {st.client_hint})</> : ""}. Under <b>Authorized redirect URIs</b>, click Add URI, paste this, and Save:
           <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
             <code style={{ fontSize: 12, background: PANEL, padding: "6px 8px", borderRadius: 6, wordBreak: "break-all", flex: "1 1 260px" }}>{st.redirect_uri}</code>
             <button style={{ ...s.btnSecondary, fontSize: 12, padding: "6px 10px" }} onClick={copy}>{copied ? "Copied" : "Copy"}</button>
-          </div></li>
-        <li>Click <b>Connect info@</b> below and sign in as info@empireelectricnv.com.</li>
+          </div>
+          {st.own_client && <div style={{ fontSize: 12.5, color: MUTED, marginTop: 6 }}>In info@'s Google Cloud project, also make sure the <b>Gmail API</b> is enabled (APIs & Services → Library → Gmail API → Enable).</div>}</li>
+        <li>Wait a few minutes, then click <b>Connect info@</b> and sign in as info@empireelectricnv.com.</li>
       </ol>
-      {st.has_client
-        ? <button style={{ ...s.btnPrimary, width: "auto", padding: "11px 20px" }} disabled={busy} onClick={connect}>{busy ? "Opening Google…" : "Connect info@"}</button>
-        : <div style={s.alert("warning")}>The Google app isn't set up yet. Do Offers → Email setup first.</div>}
+      {st.has_client && <button style={{ ...s.btnPrimary, width: "auto", padding: "11px 20px" }} disabled={!!busy} onClick={connect}>{busy === "connect" ? "Opening Google…" : "Connect info@"}</button>}
     </div>
   )
 }
@@ -157,7 +179,7 @@ function InboxList({ user }) {
         </div>
       </div>
       {err && <div style={s.alert("error")}>{err}</div>}
-      {st && !st.error && !st.connected && <ConnectInbox st={st} user={user} onError={setErr} />}
+      {st && !st.error && !st.connected && <ConnectInbox st={st} user={user} onError={setErr} onChanged={() => callProposals({ action: "inbox_status" }).then(setSt)} />}
       {st?.last_error && <div style={s.alert("warning")}>Last check had a problem: {st.last_error}</div>}
       {!rows ? <div style={{ color: MUTED, padding: 20 }}>Loading…</div> : shown.length === 0 ? <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40 }}>No emails handled yet.</div> : (
         <div style={{ ...s.card, padding: 0, overflow: "hidden" }}>
@@ -562,7 +584,7 @@ function LeadInbox({ user, row, setRow, setErr, setMsg }) {
   const run = async (label, body, ok) => { setBusy(label); setErr(""); const r = await callProposals(body); setBusy(""); if (r.error) setErr(r.error); else ok?.(r); load() }
   return (
     <Section title="Lead inbox (info@)" right={st && <span style={s.badge(st.connected ? GD : WARN, st.connected ? GSOFT : WSOFT)}>{st.connected ? "Connected" : "Not connected"}</span>}>
-      {!st ? <div style={{ color: MUTED }}>Checking…</div> : st.error ? <div style={s.alert("error")}>Couldn't check the lead inbox: {st.error} <button style={{ ...s.btnGhost, fontSize: 13 }} onClick={load}>Try again</button></div> : !st.connected ? <ConnectInbox st={st} user={user} onError={setErr} /> : (
+      {!st ? <div style={{ color: MUTED }}>Checking…</div> : st.error ? <div style={s.alert("error")}>Couldn't check the lead inbox: {st.error} <button style={{ ...s.btnGhost, fontSize: 13 }} onClick={load}>Try again</button></div> : !st.connected ? <ConnectInbox st={st} user={user} onError={setErr} onChanged={load} /> : (
         <div style={{ fontSize: 13, lineHeight: 1.6, color: INK }}>
           {st.connected ? (
             <p style={{ marginBottom: 10 }}>Watching <b>{st.email}</b> every 5 minutes. Leads get a drafted proposal and go to Oscar, then you. Replies that read like a yes are flagged for you to confirm. Everything the bot handled gets the <b>EmpireHub</b> label in Gmail and shows in the Inbox tab.{st.last_check && <> Last checked {new Date(st.last_check).toLocaleString()}.</>}</p>
