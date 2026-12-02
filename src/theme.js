@@ -42,7 +42,7 @@ export const css = `
   html, body, #root { min-height: 100%; background: ${BG}; }
   body {
     color: ${TEXT};
-    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: var(--app-font, 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif);
     font-feature-settings: 'cv11', 'ss01';
     font-variant-numeric: tabular-nums;
     min-height: 100vh;
@@ -84,6 +84,15 @@ export const css = `
   .tile3d svg { position: relative; filter: drop-shadow(0 0 6px rgba(108,195,108,.45)) drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
   .lift:hover .tile3d { transform: translateY(-2px) rotate(-3deg) scale(1.04); box-shadow: inset 0 1px 0 rgba(255,255,255,.2), inset 0 -3px 6px rgba(0,0,0,.45), 0 2px 2px rgba(0,0,0,.18), 0 10px 20px -4px rgba(28,27,23,.5), 0 14px 26px -10px rgba(74,160,74,.7); }
   .lift:active .tile3d { transform: translateY(1px) scale(.97); }
+  /* other tile styles people can pick in My settings */
+  .tile3d.flat { background: var(--chip); box-shadow: none; }
+  .tile3d.flat::before { display: none; }
+  .tile3d.flat svg { filter: none; }
+  .tile3d.green { background: linear-gradient(160deg, #5CB85C 0%, #3E8E41 60%, #2E6F31 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,.3), inset 0 -3px 6px rgba(0,0,0,.25), 0 6px 14px -4px rgba(46,125,50,.55); }
+  .tile3d.green svg { filter: drop-shadow(0 1px 1px rgba(0,0,0,.35)); }
+  .tile3d.light { background: var(--panel); border: 1px solid var(--border); box-shadow: none; }
+  .tile3d.light::before { display: none; }
+  .tile3d.light svg { filter: none; }
 
   @keyframes slideIn { from { opacity:0; transform:translateY(10px) scale(.99); } to { opacity:1; transform:translateY(0) scale(1); } }
   @keyframes pulse { 0%,100%{transform:scale(1);opacity:1;} 50%{transform:scale(1.18);opacity:.7;} }

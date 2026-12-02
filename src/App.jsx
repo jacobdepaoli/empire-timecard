@@ -12,9 +12,10 @@ import SignOffer from "./tools/offers/SignOffer.jsx"
 import SignProposal from "./tools/proposals/SignProposal.jsx"
 import { MySettings, applyTheme } from "./settings.jsx"
 import { syncPush, disablePush, registerSW } from "./push.js"
+import { applyFont, markSeen } from "./home.js"
 
 // Apply the last theme right away (before sign-in finishes) so dark mode doesn't flash white.
-try { applyTheme(localStorage.getItem("eh-theme") || "light") } catch { /* */ }
+try { applyTheme(localStorage.getItem("eh-theme") || "light"); applyFont(localStorage.getItem("eh-font") || "inter") } catch { /* */ }
 
 export default function App() {
   const [user, setUser] = useState(null)
@@ -64,6 +65,11 @@ export default function App() {
     mq.addEventListener?.("change", on)
     return () => mq.removeEventListener?.("change", on)
   }, [user?.theme])
+  useEffect(() => { if (user) applyFont(user.home_layout?.font) }, [user?.home_layout?.font])
+  // Opening a tool clears its "new" badge on Home (messages and announcements track their own reads).
+  useEffect(() => {
+    if (user && ["suggestions", "plans", "resources", "schedule", "timeoff", "jobs"].includes(route[0])) markSeen(user, setUser, route[0])
+  }, [route[0], user?.id])
   // Short links printed on QR labels: #/i/<SKU> → the item in Inventory.
   useEffect(() => { if (route[0] === "i") location.replace(`#/inventory/item/${encodeURIComponent(route[1] || "")}`) }, [route])
 
@@ -80,7 +86,7 @@ export default function App() {
 
   const [toolId] = route
   if (toolId === "i") return null
-  if (toolId === "settings") return <ToolShell user={user} title="My settings" icon="settings"><MySettings user={user} setUser={setUser} /></ToolShell>
+  if (toolId === "settings") return <ToolShell user={user} title="My settings" icon="settings"><MySettings user={user} setUser={setUser} section={route[1]} /></ToolShell>
   if (toolId === "profile") return <ToolShell user={user} title="My Profile" icon="user"><MyProfile user={user} setUser={setUser} /></ToolShell>
 
   const tool = TOOLS.find((t) => t.id === toolId && (!t.adminOnly || user.is_admin) && (!t.superOnly || user.is_super) && (!t.allow || t.allow(user)))

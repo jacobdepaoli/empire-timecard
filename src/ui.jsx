@@ -76,6 +76,7 @@ export const Icon = ({ name, size = 18, color = "currentColor", spin = false }) 
     moon: <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />,
     image: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21,15 16,10 5,21" /></>,
     up: <polyline points="18,15 12,9 6,15" />,
+    bolt: <polygon points="13,2 3,14 12,14 11,22 21,10 12,10" />,
     pinned: <><line x1="12" y1="17" x2="12" y2="22" /><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24z" /></>,
   }
   return <svg {...p}>{paths[name] || null}</svg>

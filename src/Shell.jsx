@@ -10,6 +10,7 @@ import { TOOLS } from "./tools/registry.js"
 import { upcomingCelebrations } from "./tools/crew/Crew.jsx"
 import { wallpaperUrl } from "./settings.jsx"
 import { pushSupport, enablePush } from "./push.js"
+import { arrangeTools, tileName, tileColor, seenSince, setIconBadge } from "./home.js"
 
 const wrap = { maxWidth: 1040, margin: "0 auto", padding: "0 clamp(14px,4vw,28px)" }
 
@@ -53,6 +54,7 @@ export function Home({ user, onLogout }) {
   const [badges, setBadges] = useState({})
   const [unread, setUnread] = useState(null)   // newest unconfirmed announcement
   const [celebs, setCelebs] = useState([])
+  const tools = TOOLS.filter((t) => (!t.adminOnly || user.is_admin) && (!t.superOnly || user.is_super) && (!t.allow || t.allow(user)))
   const [wall, setWall] = useState("")
   useEffect(() => { let on = true; wallpaperUrl(user.wallpaper_url).then((u) => on && setWall(u)); return () => { on = false } }, [user.wallpaper_url])
   // One-time prompt to turn on alerts on this device (dismissable).
@@ -66,13 +68,22 @@ export function Home({ user, onLogout }) {
     let alive = true
     const load = async () => {
       const d0 = new Date(), todayIso = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, "0")}-${String(d0.getDate()).padStart(2, "0")}`
-      const [{ data: anns }, { data: reads }, { data: open }, { data: sched }, pend, { data: inbox }] = await Promise.all([
+      const since = (k) => seenSince(user, k)
+      const none = Promise.resolve({ count: 0 })
+      const [{ data: anns }, { data: reads }, { data: open }, { data: sched }, pend, { data: inbox }, sugg, plans, res, jobUp, schedNew, ptoMine] = await Promise.all([
         supabase.from("announcements").select("id,title,author_id,created_at,pinned,kind").order("created_at", { ascending: false }).limit(50),
         supabase.from("announcement_reads").select("announcement_id").eq("employee_id", user.id),
         user.is_owner ? Promise.resolve({ data: null }) : supabase.from("time_logs").select("job_name,clock_in").eq("employee_id", user.id).is("clock_out", null).maybeSingle(),
         supabase.from("schedule_entries").select("label,start_time,jobs(name)").eq("employee_id", user.id).eq("work_date", todayIso).order("start_time"),
         user.is_admin ? supabase.from("pto_requests").select("id", { count: "exact", head: true }).eq("status", "Pending") : Promise.resolve({ count: 0 }),
         supabase.rpc("my_conversations"),
+        // "New since you last opened it" counts
+        supabase.from("suggestions").select("id", { count: "exact", head: true }).gt("created_at", since("suggestions")).neq("author_id", user.id),
+        user.is_admin || user.can_view_plans ? supabase.from("plan_files").select("id", { count: "exact", head: true }).gt("created_at", since("plans")).neq("created_by", user.id) : none,
+        supabase.from("resources").select("id", { count: "exact", head: true }).gt("created_at", since("resources")).neq("created_by", user.id),
+        supabase.from("job_updates").select("id", { count: "exact", head: true }).gt("created_at", since("jobs")).neq("author_id", user.id),
+        supabase.from("schedule_entries").select("id", { count: "exact", head: true }).eq("employee_id", user.id).gte("work_date", todayIso).gt("created_at", since("schedule")),
+        user.is_admin ? none : supabase.from("pto_requests").select("id", { count: "exact", head: true }).eq("employee_id", user.id).gt("reviewed_at", since("timeoff")),
       ])
       const unreadMsgs = (inbox || []).reduce((n, c) => n + (c.unread || 0), 0)
       const pendCount = pend?.count || 0
@@ -80,26 +91,39 @@ export function Home({ user, onLogout }) {
       const seen = new Set((reads || []).map((r) => r.announcement_id))
       const todo = (anns || []).filter((a) => a.kind !== "celebration" && a.author_id !== user.id && !seen.has(a.id))
       setUnread(todo[0] || null)
-      setBadges({
+      const n = (r) => r?.count || 0
+      const next = {
         announcements: todo.length ? { count: todo.length } : null,
         timecard: open ? { status: `On the clock · ${open.job_name}`, since: open.clock_in } : null,
-        schedule: sched?.length ? { status: `Today: ${sched.map((x) => x.jobs?.name || x.label).join(", ")}` } : null,
-        timeoff: pendCount ? { count: pendCount } : null,
+        schedule: sched?.length || n(schedNew) ? { status: sched?.length ? `Today: ${sched.map((x) => x.jobs?.name || x.label).join(", ")}` : "", count: n(schedNew) } : null,
+        timeoff: pendCount + n(ptoMine) ? { count: pendCount + n(ptoMine) } : null,
         messages: unreadMsgs ? { count: unreadMsgs } : null,
-      })
+        suggestions: n(sugg) ? { count: n(sugg) } : null,
+        plans: n(plans) ? { count: n(plans) } : null,
+        resources: n(res) ? { count: n(res) } : null,
+        jobs: n(jobUp) ? { count: n(jobUp) } : null,
+      }
+      setBadges(next)
+      // Total on the Home Screen app icon, for the tiles this person can see.
+      const visible = new Set(arrangeTools(tools, user.home_layout).map((x) => x.id))
+      setIconBadge(Object.entries(next).reduce((sum, [k, v]) => sum + (visible.has(k) ? v?.count || 0 : 0), 0))
     }
     load()
     supabase.rpc("crew_profiles").then(({ data }) => alive && setCelebs(upcomingCelebrations(data || [], 14)))
     const ch = supabase.channel("home-badges")
       .on("postgres_changes", { event: "*", schema: "public", table: "announcements" }, load)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, load)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "suggestions" }, load)
       .subscribe()
     const iv = setInterval(load, 60000)
-    return () => { alive = false; clearInterval(iv); supabase.removeChannel(ch) }
+    const onShow = () => { if (document.visibilityState === "visible") load() }
+    document.addEventListener("visibilitychange", onShow)
+    return () => { alive = false; clearInterval(iv); supabase.removeChannel(ch); document.removeEventListener("visibilitychange", onShow) }
   }, [user.id])
 
   const first = user.name.split(" ")[0]
-  const tools = TOOLS.filter((t) => (!t.adminOnly || user.is_admin) && (!t.superOnly || user.is_super) && (!t.allow || t.allow(user)))
+  const layout = user.home_layout || {}
+  const mine = arrangeTools(tools, layout)
 
   return (
     <div style={{ minHeight: "100vh", background: wall ? "transparent" : BG, position: "relative" }}>
@@ -161,17 +185,20 @@ export function Home({ user, onLogout }) {
           </div>
         )}
 
+        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
+          <button onClick={() => go("settings/home")} style={{ ...s.btnGhost, padding: "4px 8px", fontSize: 12.5, display: "flex", alignItems: "center", gap: 5, color: wall ? "#fff" : MUTED, textShadow: wall ? "0 1px 3px rgba(0,0,0,.7)" : "none" }}><Icon name="edit" size={13} color={wall ? "#fff" : MUTED} /> Customize</button>
+        </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(46%, 230px), 1fr))", gap: 12 }}>
-          {tools.map((t) => {
+          {mine.map((t) => {
             const b = badges[t.id]
             return (
               <div key={t.id} className="lift" onClick={() => go(t.id)} style={{ ...s.card, marginBottom: 0, cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", gap: 10, minHeight: 132, padding: "clamp(14px,3vw,20px)" }}>
-                <div className="tile3d"><Icon name={t.icon} size={23} color={GLIGHT} /></div>
+                <div className={`tile3d ${layout.tile && layout.tile !== "3d" ? layout.tile : ""}`}><Icon name={t.icon} size={23} color={tileColor(t, layout)} /></div>
                 <div>
-                  <div style={{ fontWeight: 800, fontSize: 17, color: INK }}>{t.name}</div>
+                  <div style={{ fontWeight: 800, fontSize: 17, color: INK }}>{tileName(t, layout)}</div>
                   <div style={{ fontSize: 13, color: MUTED, marginTop: 3, lineHeight: 1.4 }}>{t.desc}</div>
                 </div>
-                {b?.status && <div style={{ fontSize: 12, fontWeight: 700, color: GD, display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 8, height: 8, borderRadius: 9, background: G, animation: "pulse 2s infinite" }} />{b.status}{b.since ? ` · ${duration(b.since)}` : ""}</div>}
+                {b?.status ? <div style={{ fontSize: 12, fontWeight: 700, color: GD, display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 8, height: 8, borderRadius: 9, background: G, animation: "pulse 2s infinite" }} />{b.status}{b.since ? ` · ${duration(b.since)}` : ""}</div> : null}
                 {b?.count > 0 && <span style={{ position: "absolute", top: 16, right: 16, background: G, color: "#fff", fontWeight: 800, fontSize: 12, minWidth: 24, height: 24, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 7px" }}>{b.count}</span>}
               </div>
             )

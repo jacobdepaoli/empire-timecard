@@ -5,6 +5,8 @@ import { s, G, GD, GSOFT, INK, INK_BG, TEXT, MUTED, FAINT, BORDER, BG, SURFACE, 
 import { Icon } from "./ui.jsx"
 import { compressImage } from "./photos.js"
 import { pushSupport, enablePush, disablePush, devicePushOn } from "./push.js"
+import { TOOLS } from "./tools/registry.js"
+import { arrangeTools, tileName, tileColor, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
 
 export const NOTIFY_DEFAULTS = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true }
 const WALL_BUCKET = "wallpapers"
@@ -42,7 +44,8 @@ const Section = ({ icon, title, sub, children }) => (
   </div>
 )
 
-export function MySettings({ user, setUser }) {
+export function MySettings({ user, setUser, section }) {
+  useEffect(() => { if (section) setTimeout(() => document.getElementById(`set-${section}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 150) }, [section])
   const [err, setErr] = useState(""); const [msg, setMsg] = useState("")
   const flash = (m) => { setMsg(m); setErr(""); setTimeout(() => setMsg(""), 2500) }
   const saveMe = async (patch) => {
@@ -138,6 +141,8 @@ export function MySettings({ user, setUser }) {
         ))}
       </Section>
 
+      <div id="set-home" style={{ scrollMarginTop: 80 }}><HomeLayout user={user} saveMe={saveMe} flash={flash} /></div>
+
       <Section icon="moon" title="Appearance" sub="Light, dark, or follow your phone's setting.">
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
           {[["light", "Light", "sun"], ["dark", "Dark", "moon"], ["system", "Match my phone", "settings"]].map(([k, l, ic]) => {
@@ -166,5 +171,90 @@ export function MySettings({ user, setUser }) {
         <div style={{ fontSize: 12, color: FAINT, marginTop: 10 }}>Tip: a darker or less busy photo keeps the text easy to read.</div>
       </Section>
     </div>
+  )
+}
+
+// ─── Home screen: tile order, show/hide, names, icon colors, tile style, font ─
+function HomeLayout({ user, saveMe, flash }) {
+  const available = TOOLS.filter((t) => (!t.adminOnly || user.is_admin) && (!t.superOnly || user.is_super) && (!t.allow || t.allow(user)))
+  const layout = user.home_layout || {}
+  const list = arrangeTools(available, layout, { includeHidden: true })
+  const hidden = new Set(layout.hidden || [])
+  const [open, setOpen] = useState("")
+  const [names, setNames] = useState(layout.names || {})
+  useEffect(() => { Object.keys(FONTS).forEach(loadFont) }, [])   // so the font buttons show each font
+  const save = (patch) => saveMe({ home_layout: { ...layout, ...patch } })
+  const move = (i, d) => {
+    const ids = list.map((x) => x.id), j = i + d
+    if (j < 0 || j >= ids.length) return
+    ;[ids[i], ids[j]] = [ids[j], ids[i]]
+    save({ order: ids })
+  }
+  const toggleHidden = (id) => { const h = new Set(hidden); h.has(id) ? h.delete(id) : h.add(id); save({ hidden: [...h] }) }
+  const setColor = (id, c) => save({ colors: { ...(layout.colors || {}), [id]: c } })
+  const saveName = (id) => save({ names: { ...(layout.names || {}), [id]: (names[id] || "").slice(0, 28) } })
+  const reset = async () => { if (window.confirm("Put the Home screen back to the standard layout?")) { await saveMe({ home_layout: {} }); applyFont("inter"); setNames({}); flash("Home screen reset.") } }
+  const style = layout.tile || "3d"
+
+  return (
+    <Section icon="grid" title="Home screen" sub="Arrange your tiles, rename them, and pick colors and a font. Only you see this.">
+      <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", color: MUTED, marginBottom: 6 }}>Tile style</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, marginBottom: 16 }}>
+        {TILE_STYLES.map(([k, l]) => (
+          <button key={k} onClick={() => save({ tile: k })} style={{ border: `2px solid ${style === k ? G : BORDER}`, background: style === k ? GSOFT : SURFACE, borderRadius: 12, padding: "10px 4px", display: "flex", flexDirection: "column", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: style === k ? GD : TEXT }}>
+            <span className={`tile3d ${k !== "3d" ? k : ""}`} style={{ width: 38, height: 38, borderRadius: 11 }}><Icon name="bolt" size={18} color={k === "light" ? "#2E7D32" : k === "green" ? "#FFFFFF" : "#6CC36C"} /></span>{l}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", color: MUTED, marginBottom: 6 }}>Font (whole app)</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8, marginBottom: 16 }}>
+        {Object.entries(FONTS).map(([k, f]) => {
+          const on = (layout.font || "inter") === k
+          return <button key={k} onClick={() => { applyFont(k); save({ font: k }) }} style={{ border: `2px solid ${on ? G : BORDER}`, background: on ? GSOFT : SURFACE, borderRadius: 12, padding: "10px 12px", textAlign: "left", color: on ? GD : TEXT, fontFamily: f.css }}>
+            <div style={{ fontWeight: 800, fontSize: 17 }}>Aa Empire</div><div style={{ fontSize: 12 }}>{f.label}</div>
+          </button>
+        })}
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 }}>
+        <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", color: MUTED }}>Tiles</div>
+        <div style={{ fontSize: 12, color: FAINT }}>Arrows move · switch shows or hides · tap the name to edit</div>
+      </div>
+      {list.map((t, i) => {
+        const isOpen = open === t.id, off = hidden.has(t.id), col = tileColor(t, layout)
+        return (
+          <div key={t.id} style={{ borderTop: `1px solid ${BG}`, opacity: off ? 0.55 : 1 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0" }}>
+              <div style={{ display: "flex", flexDirection: "column" }}>
+                <button title="Move up" disabled={i === 0} onClick={() => move(i, -1)} style={{ ...s.btnGhost, padding: "0 6px", opacity: i === 0 ? 0.3 : 1 }}><Icon name="up" size={16} /></button>
+                <button title="Move down" disabled={i === list.length - 1} onClick={() => move(i, 1)} style={{ ...s.btnGhost, padding: "0 6px", opacity: i === list.length - 1 ? 0.3 : 1, transform: "rotate(180deg)" }}><Icon name="up" size={16} /></button>
+              </div>
+              <span className={`tile3d ${style !== "3d" ? style : ""}`} style={{ width: 36, height: 36, borderRadius: 10, flexShrink: 0 }}><Icon name={t.icon} size={17} color={col} /></span>
+              <button onClick={() => setOpen(isOpen ? "" : t.id)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "transparent", border: "none", padding: 0 }}>
+                <div style={{ fontWeight: 700, color: INK, fontSize: 14 }}>{tileName(t, layout)}</div>
+                <div style={{ fontSize: 12, color: MUTED }}>{tileName(t, layout) !== t.name ? `${t.name} · ` : ""}{isOpen ? "Close" : "Edit name and color"}</div>
+              </button>
+              <Toggle on={!off} onChange={() => toggleHidden(t.id)} />
+            </div>
+            {isOpen && (
+              <div style={{ background: PANEL, borderRadius: 10, padding: 12, marginBottom: 10 }}>
+                <label style={s.label}>Name on your Home screen</label>
+                <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+                  <input style={s.input} value={names[t.id] ?? ""} placeholder={t.name} maxLength={28} onChange={(e) => setNames({ ...names, [t.id]: e.target.value })} onBlur={() => saveName(t.id)} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} />
+                  {(names[t.id] || "") && <button style={s.btnGhost} onClick={() => { setNames({ ...names, [t.id]: "" }); save({ names: { ...(layout.names || {}), [t.id]: "" } }) }}>Reset</button>}
+                </div>
+                <label style={s.label}>Icon color</label>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {TILE_COLORS.map((c) => <button key={c} title={c} onClick={() => setColor(t.id, c)} style={{ width: 30, height: 30, borderRadius: 15, background: c, border: col.toLowerCase() === c.toLowerCase() ? `3px solid ${INK}` : `1px solid ${BORDER}`, boxShadow: "inset 0 0 0 2px rgba(0,0,0,.08)" }} />)}
+                  {layout.colors?.[t.id] && <button style={{ ...s.btnGhost, fontSize: 12 }} onClick={() => { const c = { ...(layout.colors || {}) }; delete c[t.id]; save({ colors: c }) }}>Default</button>}
+                </div>
+              </div>
+            )}
+          </div>
+        )
+      })}
+      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}><button style={s.btnGhost} onClick={reset}>Reset to standard layout</button></div>
+    </Section>
   )
 }
