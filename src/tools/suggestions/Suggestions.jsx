@@ -41,7 +41,11 @@ export default function Suggestions({ user, route }) {
       .on("postgres_changes", { event: "*", schema: "public", table: "suggestions" }, load)
       .on("postgres_changes", { event: "*", schema: "public", table: "suggestion_votes" }, load)
       .subscribe()
-    return () => { supabase.removeChannel(ch) }
+    // Also refresh on a timer and when the app comes back to the front (live updates aren't guaranteed on phones).
+    const iv = setInterval(load, 30000)
+    const onShow = () => { if (document.visibilityState === "visible") load() }
+    document.addEventListener("visibilitychange", onShow); window.addEventListener("focus", onShow)
+    return () => { supabase.removeChannel(ch); clearInterval(iv); document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow) }
   }, [])
 
   const count = useMemo(() => { const m = {}; votes.forEach((v) => { m[v.suggestion_id] = (m[v.suggestion_id] || 0) + 1 }); return m }, [votes])
