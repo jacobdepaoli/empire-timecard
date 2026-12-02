@@ -121,7 +121,7 @@ function ConnectInbox({ st, user, onError, onChanged }) {
   const [edit, setEdit] = useState(!st.own_client); const [cid, setCid] = useState(""); const [csec, setCsec] = useState("")
   const connect = async () => { setBusy("connect"); const r = await callProposals({ action: "inbox_auth_url" }); setBusy(""); if (r.error) onError(r.error); else location.href = r.url }
   const saveClient = async (clear) => {
-    setBusy("client"); const r = await callProposals({ action: "inbox_set_client", client_id: clear ? "" : cid.trim(), client_secret: clear ? "" : csec.trim() }); setBusy("")
+    setBusy("client"); const r = await callProposals({ action: "inbox_set_client", client_id: clear ? "" : cid.replace(/\s+/g, ""), client_secret: clear ? "" : csec.replace(/\s+/g, "") }); setBusy("")
     if (r.error) return onError(r.error)
     setEdit(false); setCid(""); setCsec(""); onChanged?.()
   }
