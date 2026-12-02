@@ -92,7 +92,7 @@ function List({ user }) {
       {st && !st.has_ai_key && <div style={s.alert("warning")}>The AI estimator isn't connected yet. {user.is_super ? "Add the Anthropic API key in Settings." : "Ask Jacob to add the API key."} You can still build proposals by hand.</div>}
       {st && !st.gmail_connected && <div style={s.alert("warning")}>Email isn't connected, so proposals can't be sent yet (Offers → Email setup).</div>}
       {err && <div style={s.alert("error")}>{err}</div>}
-      {filter === "inbox" ? <InboxList /> : !rows ? <div style={{ color: MUTED, padding: 20 }}>Loading…</div> : shown.length === 0 ? (
+      {filter === "inbox" ? <InboxList user={user} /> : !rows ? <div style={{ color: MUTED, padding: 20 }}>Loading…</div> : shown.length === 0 ? (
         <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40 }}>Nothing here yet.</div>
       ) : (
         <div style={{ ...s.card, padding: 0, overflow: "hidden" }}>
@@ -114,7 +114,31 @@ function List({ user }) {
 
 // ─── Inbox: what the info@ bot did with each email ───────────────────────────
 const KIND = { lead: ["Lead", GD, GSOFT], acceptance: ["Looks like a yes", GD, GSOFT], reply: ["Reply", "#1d4ed8", "#e8efff"], other: ["Other", MUTED, "#eef0f2"], skipped: ["Skipped", FAINT, "#f1f1ef"], error: ["Problem", DANGER, "#fdecea"], pending: ["Working", WARN, WSOFT] }
-function InboxList() {
+// Shown wherever the lead inbox isn't connected yet: the one Google step, then the Connect button (Jacob only).
+function ConnectInbox({ st, user, onError }) {
+  const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false)
+  const connect = async () => { setBusy(true); const r = await callProposals({ action: "inbox_auth_url" }); setBusy(false); if (r.error) onError(r.error); else location.href = r.url }
+  const copy = async () => { try { await navigator.clipboard.writeText(st.redirect_uri); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch { /* */ } }
+  if (!user.is_super) return <div style={{ ...s.card, color: MUTED, fontSize: 14 }}>The info@ lead inbox isn't connected yet. Jacob connects it.</div>
+  return (
+    <div style={{ ...s.card, borderLeft: `4px solid ${G}`, fontSize: 14, lineHeight: 1.6, color: INK }}>
+      <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 8 }}>Connect info@ to start the inbox bot</div>
+      <ol style={{ paddingLeft: 20, margin: "0 0 14px" }}>
+        <li style={{ marginBottom: 8 }}>In <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Google Cloud → Credentials</a>, open the same OAuth client you made for admin@. Under <b>Authorized redirect URIs</b>, click Add URI, paste this, and Save:
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, flexWrap: "wrap" }}>
+            <code style={{ fontSize: 12, background: PANEL, padding: "6px 8px", borderRadius: 6, wordBreak: "break-all", flex: "1 1 260px" }}>{st.redirect_uri}</code>
+            <button style={{ ...s.btnSecondary, fontSize: 12, padding: "6px 10px" }} onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+          </div></li>
+        <li>Click <b>Connect info@</b> below and sign in as info@empireelectricnv.com.</li>
+      </ol>
+      {st.has_client
+        ? <button style={{ ...s.btnPrimary, width: "auto", padding: "11px 20px" }} disabled={busy} onClick={connect}>{busy ? "Opening Google…" : "Connect info@"}</button>
+        : <div style={s.alert("warning")}>The Google app isn't set up yet. Do Offers → Email setup first.</div>}
+    </div>
+  )
+}
+
+function InboxList({ user }) {
   const [rows, setRows] = useState(null); const [busy, setBusy] = useState(""); const [err, setErr] = useState(""); const [st, setSt] = useState(null); const [showSkipped, setShowSkipped] = useState(false)
   const load = () => supabase.from("inbox_messages").select("*").order("received_at", { ascending: false }).limit(100).then(({ data }) => setRows(data || []))
   useEffect(() => { load(); callProposals({ action: "inbox_status" }).then(setSt) }, [])
@@ -125,15 +149,16 @@ function InboxList() {
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
         <div style={{ fontSize: 13, color: MUTED }}>
-          {st ? (st.connected ? <>Watching <b style={{ color: INK }}>{st.email}</b>{st.last_check && ` · last checked ${new Date(st.last_check).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}{!st.enabled && " · paused"}</> : "The lead inbox isn't connected yet (Settings → Lead inbox).") : "…"}
+          {st ? (st.error ? <span style={{ color: DANGER }}>{st.error}</span> : st.connected ? <>Watching <b style={{ color: INK }}>{st.email}</b>{st.last_check && ` · last checked ${new Date(st.last_check).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}{!st.enabled && " · paused"}</> : "Not connected yet.") : "…"}
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <label style={{ fontSize: 12, color: MUTED, display: "flex", gap: 5, alignItems: "center" }}><input type="checkbox" checked={showSkipped} onChange={(e) => setShowSkipped(e.target.checked)} /> Show skipped</label>
           {st?.connected && <button style={s.btnSecondary} disabled={!!busy} onClick={check}>{busy === "check" ? "Checking…" : "Check now"}</button>}
         </div>
       </div>
-      {st?.last_error && <div style={s.alert("warning")}>Last check had a problem: {st.last_error}</div>}
       {err && <div style={s.alert("error")}>{err}</div>}
+      {st && !st.error && !st.connected && <ConnectInbox st={st} user={user} onError={setErr} />}
+      {st?.last_error && <div style={s.alert("warning")}>Last check had a problem: {st.last_error}</div>}
       {!rows ? <div style={{ color: MUTED, padding: 20 }}>Loading…</div> : shown.length === 0 ? <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40 }}>No emails handled yet.</div> : (
         <div style={{ ...s.card, padding: 0, overflow: "hidden" }}>
           <table style={s.table}><thead><tr><th style={s.th}>From</th><th style={s.th}>Email</th><th style={s.th}>What the bot did</th><th style={s.th}></th></tr></thead>
@@ -537,7 +562,7 @@ function LeadInbox({ user, row, setRow, setErr, setMsg }) {
   const run = async (label, body, ok) => { setBusy(label); setErr(""); const r = await callProposals(body); setBusy(""); if (r.error) setErr(r.error); else ok?.(r); load() }
   return (
     <Section title="Lead inbox (info@)" right={st && <span style={s.badge(st.connected ? GD : WARN, st.connected ? GSOFT : WSOFT)}>{st.connected ? "Connected" : "Not connected"}</span>}>
-      {!st ? <div style={{ color: MUTED }}>Checking…</div> : (
+      {!st ? <div style={{ color: MUTED }}>Checking…</div> : st.error ? <div style={s.alert("error")}>Couldn't check the lead inbox: {st.error} <button style={{ ...s.btnGhost, fontSize: 13 }} onClick={load}>Try again</button></div> : !st.connected ? <ConnectInbox st={st} user={user} onError={setErr} /> : (
         <div style={{ fontSize: 13, lineHeight: 1.6, color: INK }}>
           {st.connected ? (
             <p style={{ marginBottom: 10 }}>Watching <b>{st.email}</b> every 5 minutes. Leads get a drafted proposal and go to Oscar, then you. Replies that read like a yes are flagged for you to confirm. Everything the bot handled gets the <b>EmpireHub</b> label in Gmail and shows in the Inbox tab.{st.last_check && <> Last checked {new Date(st.last_check).toLocaleString()}.</>}</p>
