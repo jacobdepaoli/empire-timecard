@@ -15,7 +15,9 @@
     "@capacitor/core": "^6.1.2",
     "@capacitor/geolocation": "^6.0.1",
     "@capacitor/ios": "^6.1.2",
+    "@sparticuz/chromium": "^158.0.0",
     "@supabase/supabase-js": "^2.43.0",
+    "puppeteer-core": "^25.19.0",
     "qrcode-generator": "^2.0.4",
     "react": "^18.3.0",
     "react-dom": "^18.3.0"
