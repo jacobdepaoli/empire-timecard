@@ -65,7 +65,7 @@ export default function Proposals({ user, route }) {
 function List({ user }) {
   const [rows, setRows] = useState(null); const [err, setErr] = useState(""); const [st, setSt] = useState(null); const [filter, setFilter] = useState("open")
   useEffect(() => {
-    supabase.from("proposals").select("id,number,status,stage,title,customer,total,source,created_at,sent_at,accepted_at,job_number,last_error").order("created_at", { ascending: false })
+    supabase.from("proposals").select("id,number,status,stage,title,customer,total,source,created_at,sent_at,accepted_at,job_number,last_error,reply_flag").order("created_at", { ascending: false })
       .then(({ data, error }) => (error ? setErr("Couldn't load proposals.") : setRows(data)))
     callProposals({ action: "status" }).then(setSt)
   }, [])
@@ -80,7 +80,7 @@ function List({ user }) {
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {[["open", "Open"], ["review", `Needs approval${mine ? ` (${mine})` : ""}`], ["accepted", "Accepted"], ["all", "All"]].map(([k, l]) => (
+          {[["open", "Open"], ["review", `Needs approval${mine ? ` (${mine})` : ""}`], ["accepted", "Accepted"], ["all", "All"], ["inbox", "Inbox"]].map(([k, l]) => (
             <button key={k} onClick={() => setFilter(k)} style={{ ...s.btnGhost, background: filter === k ? INK : "transparent", color: filter === k ? "#fff" : INK, borderRadius: 20, padding: "6px 14px", fontSize: 13 }}>{l}</button>
           ))}
         </div>
@@ -92,7 +92,7 @@ function List({ user }) {
       {st && !st.has_ai_key && <div style={s.alert("warning")}>The AI estimator isn't connected yet. {user.is_super ? "Add the Anthropic API key in Settings." : "Ask Jacob to add the API key."} You can still build proposals by hand.</div>}
       {st && !st.gmail_connected && <div style={s.alert("warning")}>Email isn't connected, so proposals can't be sent yet (Offers → Email setup).</div>}
       {err && <div style={s.alert("error")}>{err}</div>}
-      {!rows ? <div style={{ color: MUTED, padding: 20 }}>Loading…</div> : shown.length === 0 ? (
+      {filter === "inbox" ? <InboxList /> : !rows ? <div style={{ color: MUTED, padding: 20 }}>Loading…</div> : shown.length === 0 ? (
         <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40 }}>Nothing here yet.</div>
       ) : (
         <div style={{ ...s.card, padding: 0, overflow: "hidden" }}>
@@ -101,10 +101,52 @@ function List({ user }) {
               <tr key={r.id} onClick={() => go(`proposals/${r.id}`)} style={{ cursor: "pointer" }}>
                 <td style={s.td}><div style={{ fontWeight: 700, color: INK }}>{r.title || "Untitled"}</div><div style={{ fontSize: 12, color: MUTED }}>{r.number}{r.source === "email" ? " · from email" : ""}{r.job_number ? ` · Job ${r.job_number}` : ""}</div></td>
                 <td style={s.td}>{r.customer?.company || r.customer?.name || ""}</td>
-                <td style={s.td}><Status p={r} />{r.last_error && !["accepted"].includes(r.status) && <div style={{ fontSize: 11, color: DANGER, marginTop: 3 }}>Problem: open it</div>}</td>
+                <td style={s.td}><Status p={r} />{r.reply_flag && <div style={{ fontSize: 11, color: GD, fontWeight: 700, marginTop: 3 }}>Reply looks like a yes</div>}{r.last_error && !["accepted"].includes(r.status) && <div style={{ fontSize: 11, color: DANGER, marginTop: 3 }}>Problem: open it</div>}</td>
                 <td style={s.td}>{r.total != null ? money(r.total) : ""}</td>
                 <td style={s.td}>{fmt(r.accepted_at || r.sent_at || r.created_at)}</td>
               </tr>))}</tbody></table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+
+// ─── Inbox: what the info@ bot did with each email ───────────────────────────
+const KIND = { lead: ["Lead", GD, GSOFT], acceptance: ["Looks like a yes", GD, GSOFT], reply: ["Reply", "#1d4ed8", "#e8efff"], other: ["Other", MUTED, "#eef0f2"], skipped: ["Skipped", FAINT, "#f1f1ef"], error: ["Problem", DANGER, "#fdecea"], pending: ["Working", WARN, WSOFT] }
+function InboxList() {
+  const [rows, setRows] = useState(null); const [busy, setBusy] = useState(""); const [err, setErr] = useState(""); const [st, setSt] = useState(null); const [showSkipped, setShowSkipped] = useState(false)
+  const load = () => supabase.from("inbox_messages").select("*").order("received_at", { ascending: false }).limit(100).then(({ data }) => setRows(data || []))
+  useEffect(() => { load(); callProposals({ action: "inbox_status" }).then(setSt) }, [])
+  const check = async () => { setBusy("check"); setErr(""); const r = await callProposals({ action: "inbox_check" }); setBusy(""); if (r.error) setErr(r.error); load(); callProposals({ action: "inbox_status" }).then(setSt) }
+  const makeLead = async (im) => { setBusy(im.id); const r = await callProposals({ action: "make_lead", inbox_id: im.id }); setBusy(""); if (r.error) setErr(r.error); else go(`proposals/${r.id}`) }
+  const shown = (rows || []).filter((r) => showSkipped || r.kind !== "skipped")
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+        <div style={{ fontSize: 13, color: MUTED }}>
+          {st ? (st.connected ? <>Watching <b style={{ color: INK }}>{st.email}</b>{st.last_check && ` · last checked ${new Date(st.last_check).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}{!st.enabled && " · paused"}</> : "The lead inbox isn't connected yet (Settings → Lead inbox).") : "…"}
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <label style={{ fontSize: 12, color: MUTED, display: "flex", gap: 5, alignItems: "center" }}><input type="checkbox" checked={showSkipped} onChange={(e) => setShowSkipped(e.target.checked)} /> Show skipped</label>
+          {st?.connected && <button style={s.btnSecondary} disabled={!!busy} onClick={check}>{busy === "check" ? "Checking…" : "Check now"}</button>}
+        </div>
+      </div>
+      {st?.last_error && <div style={s.alert("warning")}>Last check had a problem: {st.last_error}</div>}
+      {err && <div style={s.alert("error")}>{err}</div>}
+      {!rows ? <div style={{ color: MUTED, padding: 20 }}>Loading…</div> : shown.length === 0 ? <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40 }}>No emails handled yet.</div> : (
+        <div style={{ ...s.card, padding: 0, overflow: "hidden" }}>
+          <table style={s.table}><thead><tr><th style={s.th}>From</th><th style={s.th}>Email</th><th style={s.th}>What the bot did</th><th style={s.th}></th></tr></thead>
+            <tbody>{shown.map((r) => { const [l, c, b] = KIND[r.kind] || KIND.other; return (
+              <tr key={r.id}>
+                <td style={{ ...s.td, width: 180 }}><div style={{ fontWeight: 700, color: INK }}>{r.from_name || r.from_addr}</div><div style={{ fontSize: 11, color: MUTED }}>{r.from_addr}</div><div style={{ fontSize: 11, color: FAINT }}>{r.received_at && new Date(r.received_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div></td>
+                <td style={s.td}><div style={{ fontWeight: 600, color: INK }}>{r.subject}</div><div style={{ fontSize: 12, color: MUTED }}>{r.snippet}</div></td>
+                <td style={{ ...s.td, width: 240 }}><span style={s.badge(c, b)}>{l}</span><div style={{ fontSize: 12, color: MUTED, marginTop: 4 }}>{r.error || r.summary}</div></td>
+                <td style={{ ...s.td, width: 130, textAlign: "right" }}>
+                  {r.proposal_id ? <button style={s.btnGhost} onClick={() => go(`proposals/${r.proposal_id}`)}>Open</button>
+                    : ["other", "reply", "error"].includes(r.kind) && <button style={{ ...s.btnGhost, fontSize: 12 }} disabled={!!busy} onClick={() => makeLead(r)}>{busy === r.id ? "Working…" : "Make proposal"}</button>}
+                </td>
+              </tr>) })}</tbody></table>
         </div>
       )}
     </div>
@@ -267,6 +309,16 @@ function Editor({ user, id }) {
       {err && <div style={s.alert("error")}>{err}</div>}
       {msg && <div style={s.alert("success")}>{msg}</div>}
       {p.last_error && <div style={s.alert("warning")}>Last problem: {p.last_error}</div>}
+      {p.reply_flag && ["sent", "viewed"].includes(p.status) && (
+        <div style={{ ...s.alert("success"), lineHeight: 1.5 }}>
+          <b>{p.reply_flag.from_name || p.reply_flag.from} replied and it reads like a yes.</b> {p.reply_flag.summary}
+          <div style={{ fontSize: 12, color: INK, background: "#fff", borderRadius: 8, padding: "8px 10px", margin: "8px 0", whiteSpace: "pre-wrap", maxHeight: 140, overflow: "auto" }}>{p.reply_flag.excerpt}</div>
+          <div style={{ display: "flex", gap: 8 }}>
+            {user.is_super && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "8px 16px", fontSize: 13 }} disabled={!!busy} onClick={() => window.confirm("Confirm this proposal is accepted? This creates the job and job number.") && act("confirm_accept", {}, "Accepted. The job was created.")}>Confirm acceptance</button>}
+            <button style={s.btnSecondary} disabled={!!busy} onClick={() => act("dismiss_flag", {}, "Flag cleared.")}>Not a yes</button>
+          </div>
+        </div>
+      )}
       {p.status === "accepted" && <div style={s.alert("success")}>Accepted by {p.accepted_name} on {new Date(p.accepted_at).toLocaleString()}. Job {p.job_number} was created.</div>}
 
       <div style={{ display: "flex", gap: 18, alignItems: "flex-start", flexWrap: "wrap" }}>
@@ -465,6 +517,53 @@ function parseLaborCsv(text) {
   })
 }
 
+function LeadInbox({ user, row, setRow, setErr, setMsg }) {
+  const [st, setSt] = useState(null); const [busy, setBusy] = useState("")
+  const sup = user.is_super
+  const load = () => callProposals({ action: "inbox_status" }).then(setSt)
+  useEffect(() => {
+    load()
+    const q = new URLSearchParams(location.hash.split("?")[1] || ""), r = q.get("inbox")
+    if (r) {
+      if (r === "connected") setMsg("Lead inbox connected. New emails will be checked every 5 minutes.")
+      else setErr(r === "denied" ? "Google sign-in was cancelled." : r === "expired" ? "That sign-in took too long. Try Connect again." : "Google didn't return access. Make sure the redirect address below is added to the Google app, then try again.")
+      history.replaceState(null, "", "#/proposals/settings")
+    }
+  }, [])
+  const toggle = async (k, v) => {
+    const { error } = await supabase.from("proposal_settings").update({ [k]: v }).eq("id", 1)
+    if (error) setErr(error.message); else { setRow({ ...row, [k]: v }); load() }
+  }
+  const run = async (label, body, ok) => { setBusy(label); setErr(""); const r = await callProposals(body); setBusy(""); if (r.error) setErr(r.error); else ok?.(r); load() }
+  return (
+    <Section title="Lead inbox (info@)" right={st && <span style={s.badge(st.connected ? GD : WARN, st.connected ? GSOFT : WSOFT)}>{st.connected ? "Connected" : "Not connected"}</span>}>
+      {!st ? <div style={{ color: MUTED }}>Checking…</div> : (
+        <div style={{ fontSize: 13, lineHeight: 1.6, color: INK }}>
+          {st.connected ? (
+            <p style={{ marginBottom: 10 }}>Watching <b>{st.email}</b> every 5 minutes. Leads get a drafted proposal and go to Oscar, then you. Replies that read like a yes are flagged for you to confirm. Everything the bot handled gets the <b>EmpireHub</b> label in Gmail and shows in the Inbox tab.{st.last_check && <> Last checked {new Date(st.last_check).toLocaleString()}.</>}</p>
+          ) : (
+            <ol style={{ paddingLeft: 18, marginBottom: 10 }}>
+              <li>In <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Google Cloud → Credentials</a>, open the Empire Hub web client and add this to Authorized redirect URIs, then Save:<br /><code style={{ fontSize: 12, background: PANEL, padding: "2px 6px", borderRadius: 6, wordBreak: "break-all" }}>{st.redirect_uri}</code></li>
+              <li>Click <b>Connect info@</b> and sign in as info@empireelectricnv.com. If info@ is a group or alias rather than its own mailbox, sign in as the account that receives its mail.</li>
+            </ol>
+          )}
+          {st.last_error && <div style={s.alert("warning")}>Last check had a problem: {st.last_error}</div>}
+          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", margin: "6px 0 12px" }}>
+            <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" disabled={!sup} checked={!!row.inbox_enabled} onChange={(e) => toggle("inbox_enabled", e.target.checked)} /> Check the inbox</label>
+            <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" disabled={!sup} checked={!!row.inbox_auto_draft} onChange={(e) => toggle("inbox_auto_draft", e.target.checked)} /> Draft proposals for leads automatically</label>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {sup && st.has_client && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 16px", fontSize: 13 }} disabled={!!busy} onClick={() => run("connect", { action: "inbox_auth_url" }, (r) => { location.href = r.url })}>{st.connected ? "Reconnect" : "Connect info@"}</button>}
+            {sup && !st.has_client && <span style={{ color: WARN }}>Set up the Google app in Offers → Email setup first.</span>}
+            {st.connected && <button style={s.btnSecondary} disabled={!!busy} onClick={() => run("check", { action: "inbox_check" }, (r) => setMsg(r.skipped ? `Not checked: ${r.skipped}.` : `Checked. ${r.results?.length || 0} new email(s) handled.`))}>{busy === "check" ? "Checking…" : "Check now"}</button>}
+            {sup && st.connected && <button style={s.btnGhost} onClick={() => window.confirm("Disconnect the lead inbox?") && run("dc", { action: "inbox_disconnect" }, () => setMsg("Lead inbox disconnected."))}>Disconnect</button>}
+          </div>
+        </div>
+      )}
+    </Section>
+  )
+}
+
 function Settings({ user }) {
   const [row, setRow] = useState(null); const [units, setUnits] = useState([]); const [st, setSt] = useState(null)
   const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [key, setKey] = useState(""); const [q, setQ] = useState("")
@@ -586,6 +685,8 @@ function Settings({ user }) {
           {sup && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 18px" }} onClick={saveRow}>Save settings</button>}
         </Section>
       </fieldset>
+
+      <LeadInbox user={user} row={row} setRow={setRow} setErr={setErr} setMsg={setMsg} />
 
       {sup && (
         <Section title="AI estimator (Anthropic API key)" right={st && <span style={s.badge(st.has_ai_key ? GD : WARN, st.has_ai_key ? GSOFT : WSOFT)}>{st.has_ai_key ? "Connected" : "Not connected"}</span>}>

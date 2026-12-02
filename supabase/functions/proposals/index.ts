@@ -94,10 +94,15 @@ async function download(path: string) {
 }
 const fileName = (p: any, signed: boolean) => `${signed ? "Accepted " : ""}Empire Electric Proposal ${p.number} - ${p.customer?.company || p.customer?.name || ""}.pdf`.replace(/[\\/:*?"<>|]/g, "").replace(/\s+-\s*\.pdf$/, ".pdf")
 
-// ─── Gmail (same connection as Offers) ───────────────────────────────────────
-async function gmailToken() {
-  const [id, secret, refresh] = await Promise.all([getSecret("gmail_client_id"), getSecret("gmail_client_secret"), getSecret("gmail_refresh_token")])
-  if (!id || !secret || !refresh) throw new Error("Email isn't connected. Connect it in Offers → Email setup.")
+// ─── Gmail ───────────────────────────────────────────────────────────────────
+// Two connections share one Google app: "main" (admin@, set up in Offers → Email setup) sends offers,
+// staff notices, and walkthrough proposals; "leads" (info@, Proposals → Settings → Lead inbox) is read
+// by the inbox bot and answers email leads in their original thread.
+type Account = "main" | "leads"
+const PREFIX: Record<Account, string> = { main: "gmail_", leads: "leads_" }
+async function gmailToken(account: Account = "main") {
+  const [id, secret, refresh] = await Promise.all([getSecret("gmail_client_id"), getSecret("gmail_client_secret"), getSecret(PREFIX[account] + "refresh_token")])
+  if (!id || !secret || !refresh) throw new Error(account === "main" ? "Email isn't connected. Connect it in Offers → Email setup." : "The lead inbox isn't connected. Connect it in Proposals → Settings.")
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: id, client_secret: secret, refresh_token: refresh, grant_type: "refresh_token" }) })
   const j = await r.json()
   if (!r.ok || !j.access_token) throw new Error("Couldn't sign in to Gmail. Reconnect it in Offers → Email setup.")
@@ -105,18 +110,19 @@ async function gmailToken() {
 }
 const encodeHeader = (s: string) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(new TextEncoder().encode(s))}?=`
 const wrap76 = (s: string) => s.replace(/.{1,76}/g, "$&\r\n").trimEnd()
-async function sendMail(o: { to: string[]; cc?: string[]; subject: string; html: string; text: string; attachments?: { filename: string; content: Uint8Array }[] }) {
-  const from = await getSecret("gmail_email"); const token = await gmailToken()
+async function sendMail(o: { to: string[]; cc?: string[]; subject: string; html: string; text: string; attachments?: { filename: string; content: Uint8Array }[]; account?: Account; threadId?: string; inReplyTo?: string }) {
+  const account = o.account || "main"
+  const from = await getSecret(PREFIX[account] + "email"); const token = await gmailToken(account)
   const mixed = "mix_" + randomToken(12), alt = "alt_" + randomToken(12)
   const enc = (s: string) => wrap76(b64(new TextEncoder().encode(s)))
   const L = [`From: ${encodeHeader("Empire Electric")} <${from}>`, `To: ${o.to.join(", ")}`, ...(o.cc?.length ? [`Cc: ${o.cc.join(", ")}`] : []),
-    `Reply-To: ${REPLY_TO}`, `Subject: ${encodeHeader(o.subject)}`, "MIME-Version: 1.0", `Content-Type: multipart/mixed; boundary="${mixed}"`, "",
+    `Reply-To: ${REPLY_TO}`, ...(o.inReplyTo ? [`In-Reply-To: ${o.inReplyTo}`, `References: ${o.inReplyTo}`] : []), `Subject: ${encodeHeader(o.subject)}`, "MIME-Version: 1.0", `Content-Type: multipart/mixed; boundary="${mixed}"`, "",
     `--${mixed}`, `Content-Type: multipart/alternative; boundary="${alt}"`, "",
     `--${alt}`, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", enc(o.text), "",
     `--${alt}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", enc(o.html), "", `--${alt}--`]
   for (const a of o.attachments || []) L.push(`--${mixed}`, `Content-Type: application/pdf; name="${a.filename}"`, `Content-Disposition: attachment; filename="${a.filename}"`, "Content-Transfer-Encoding: base64", "", wrap76(b64(a.content)), "")
   L.push(`--${mixed}--`, "")
-  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: b64url(new TextEncoder().encode(L.join("\r\n"))) }) })
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: b64url(new TextEncoder().encode(L.join("\r\n"))), ...(o.threadId ? { threadId: o.threadId } : {}) }) })
   if (!r.ok) { console.error("gmail", r.status, await r.text()); throw new Error("Gmail refused the message.") }
 }
 function emailHtml(title: string, body: string) {
@@ -208,7 +214,7 @@ INVENTORY (sku | item | unit | Home Depot price | our cost):
 ${itemList}`
 }
 
-async function runDraft(id: string, me: any, instruction: string) {
+async function runDraft(id: string, me: any, instruction: string, opts: { autoSubmit?: boolean } = {}) {
   const s = await loadSettings()
   const { data: p } = await db.from("proposals").select("*").eq("id", id).single()
   try {
@@ -285,6 +291,7 @@ async function runDraft(id: string, me: any, instruction: string) {
     if (instruction) log.push({ who: me.name, text: instruction, at: new Date().toISOString() })
     log.push({ who: "Estimator", text: out.reply || "Done.", at: new Date().toISOString(), usage: j.usage })
     await db.from("proposals").update({ ...next, total, ai_log: log, ai_busy: false, last_error: null }).eq("id", id)
+    if (opts.autoSubmit && p.source === "email" && p.status === "draft") await submitLead({ ...p, ...next, total })
   } catch (e) {
     const log = [...(p?.ai_log || [])]
     if (instruction) log.push({ who: me.name, text: instruction, at: new Date().toISOString() })
@@ -318,7 +325,13 @@ async function sendProposal(p: any, me: any) {
     P("You can review it and accept online here:") + btn(acceptLink(row.token), "Review and accept") +
     P(`Questions or changes? Just reply to this email.`) + P("Thank you,<br>Empire Electric"))
   const text = `Hi ${greet},\n\nThank you for the opportunity. Your proposal for ${row.title} is attached. The total is ${money(total)}, valid through ${longDate(row.valid_until)}.\n\nReview and accept online: ${acceptLink(row.token)}\n\nQuestions or changes? Just reply to this email.\n\nThank you,\nEmpire Electric`
-  await sendMail({ to: [c.email], subject: `Proposal ${row.number}: ${row.title}`, html, text, attachments: [{ filename: fileName(row, false), content: pdf }] })
+  const lead = row.source === "email" ? row.lead : null
+  const inThread = !!(lead?.thread_id && await getSecret("leads_refresh_token"))
+  await sendMail({
+    to: [c.email], html, text, attachments: [{ filename: fileName(row, false), content: pdf }],
+    subject: inThread ? (/^re:/i.test(lead.subject || "") ? lead.subject : `Re: ${lead.subject || row.title}`) : `Proposal ${row.number}: ${row.title}`,
+    ...(inThread ? { account: "leads" as Account, threadId: lead.thread_id, inReplyTo: lead.message_id } : {}),
+  })
   await db.from("proposals").update({
     status: "sent", stage: null, token: row.token, sent_at: new Date().toISOString(), sent_by: me.id, sent_date: sentDate,
     valid_until: row.valid_until, settings, total, sent_pdf_path: path, last_error: null,
@@ -394,6 +407,29 @@ async function staffAction(me: any, s: any, b: any) {
         return json({ ok: true })
       } catch (e) { return json({ error: (e as Error).message }, 500) }
     }
+    case "confirm_accept": {
+      if (!me.is_super) return json({ error: "Only Jacob can confirm an acceptance." }, 403)
+      if (!["sent", "viewed"].includes(p.status)) return json({ error: "Only sent proposals can be accepted." }, 400)
+      const at = new Date().toISOString(), who = `${p.reply_flag?.from_name || p.customer?.name || "Customer"} (by email, confirmed by ${me.name})`
+      const { data: locked } = await db.from("proposals").update({ status: "accepted", accepted_at: at, accepted_name: who, reply_flag: null })
+        .eq("id", id).in("status", ["sent", "viewed"]).select("id")
+      if (!locked?.length) return json({ error: "Already accepted." }, 400)
+      const { jobNumber, job, jobErr } = await createJob(p, at, who)
+      await db.from("proposals").update({ job_id: job?.id || null, job_number: jobNumber, last_error: jobErr ? "Accepted, but the job couldn't be created: " + jobErr.message : null }).eq("id", id)
+      try {
+        const lead = p.source === "email" ? p.lead : null
+        const inThread = !!(lead?.thread_id && await getSecret("leads_refresh_token"))
+        await sendMail({ to: [p.customer.email], subject: `Accepted: Proposal ${p.number}, ${p.title}`,
+          html: emailHtml("Thank you, we've got your acceptance", P(`Thanks for accepting proposal ${esc(p.number)} for <b>${esc(p.title)}</b> (${money(p.total)}).`) + P(`Your job number is <b>${esc(jobNumber)}</b>. We'll reach out shortly to schedule the work.`) + P("Empire Electric")),
+          text: `Thanks for accepting proposal ${p.number} for ${p.title} (${money(p.total)}).\n\nYour job number is ${jobNumber}. We'll reach out shortly to schedule the work.\n\nEmpire Electric`,
+          ...(inThread ? { account: "leads" as Account, threadId: lead.thread_id } : {}) })
+      } catch (e) { console.error("accept email", e) }
+      return json({ ok: true, jobNumber })
+    }
+    case "dismiss_flag": {
+      await db.from("proposals").update({ reply_flag: null }).eq("id", id)
+      return json({ ok: true })
+    }
     case "void": {
       if (p.status === "accepted") return json({ error: "Accepted proposals can't be voided." }, 400)
       await db.from("proposals").update({ status: "void", stage: null }).eq("id", id)
@@ -439,6 +475,18 @@ function signedBlock(p: any, sig: string) {
   return { signature: sig, name: p.accepted_name, date: new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(p.accepted_at)), atText: pacificStamp(new Date(p.accepted_at)), email: p.customer?.email, ip: p.accepted_ip, jobNumber: p.job_number }
 }
 
+async function createJob(p: any, acceptedAt: string, acceptedBy: string) {
+  const jobNumber = await nextJobNumber()
+  const c = p.customer || {}, site = p.site?.separate && p.site?.address ? p.site : c
+  const { data: job, error: jobErr } = await db.from("jobs").insert({
+    name: `${jobNumber} · ${c.company || c.name || "Customer"} · ${p.title}`.slice(0, 200), client: c.company || c.name || "",
+    address: [site.address, site.city, site.state].filter(Boolean).join(", "), status: "Active", customer_id: p.customer_id || null,
+    job_number: jobNumber, notes: `From proposal ${p.number}, accepted ${pacificStamp(new Date(acceptedAt))} by ${acceptedBy}. Total ${money(p.total)}.`,
+  }).select("id").single()
+  if (jobErr) console.error("job insert", jobErr)
+  return { jobNumber, job, jobErr }
+}
+
 async function publicAccept(req: Request, b: any) {
   const p = await byToken(String(b.token || ""))
   if (!p || !["sent", "viewed"].includes(p.status)) return json({ error: p?.status === "accepted" ? "This proposal is already accepted." : "This proposal can't be accepted. Please contact Empire Electric." }, 400)
@@ -458,14 +506,8 @@ async function publicAccept(req: Request, b: any) {
     const { data: locked } = await db.from("proposals").update({ status: "accepted", accepted_at: acceptedAt, accepted_name: name, accepted_ip: ip, accepted_ua: (req.headers.get("user-agent") || "").slice(0, 300) })
       .eq("id", p.id).in("status", ["sent", "viewed"]).select("id")
     if (!locked?.length) return json({ error: "This proposal is already accepted." }, 400)
-    const jobNumber = await nextJobNumber()
-    const c = p.customer || {}, site = p.site?.separate && p.site?.address ? p.site : c
-    const { data: job, error: jobErr } = await db.from("jobs").insert({
-      name: `${jobNumber} · ${c.company || c.name || "Customer"} · ${p.title}`.slice(0, 200), client: c.company || c.name || "",
-      address: [site.address, site.city, site.state].filter(Boolean).join(", "), status: "Active", customer_id: p.customer_id || null,
-      job_number: jobNumber, notes: `From proposal ${p.number}, accepted ${pacificStamp(new Date(acceptedAt))} by ${name}. Total ${money(p.total)}.`,
-    }).select("id").single()
-    if (jobErr) console.error("job insert", jobErr)
+    const c = p.customer || {}
+    const { jobNumber, job, jobErr } = await createJob(p, acceptedAt, name)
     const sigPath = `${p.id}/customer-signature.png`
     await upload(sigPath, sigBytes, "image/png")
     const row = { ...p, accepted_at: acceptedAt, accepted_name: name, accepted_ip: ip, job_number: jobNumber }
@@ -496,9 +538,262 @@ async function publicDecline(b: any) {
   return json({ ok: true })
 }
 
+
+// ─── Inbox bot (info@) ───────────────────────────────────────────────────────
+// Every 5 minutes pg_cron calls { action: "poll_inbox" } with x-cron-key. New mail since info@ was
+// connected is screened (bulk/automated/our own mail skipped without AI), sorted by a small model,
+// and handled: leads → proposal draft → Oscar; replies that read as a yes → flag for Jacob to confirm.
+const LEADS_REDIRECT = `${SUPABASE_URL}/functions/v1/proposals/google-callback`
+const BOT = { id: null, name: "Inbox bot", email: "", is_super: false }
+const LABEL = "EmpireHub"
+
+async function gapi(token: string, path: string, init: RequestInit = {}) {
+  const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init.headers || {}) } })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(`Gmail ${r.status}: ${j?.error?.message || "request failed"}`)
+  return j
+}
+async function ensureLabel(token: string) {
+  const saved = await getSecret("leads_label_id")
+  if (saved) return saved
+  const list = await gapi(token, "labels")
+  let label = (list.labels || []).find((l: any) => l.name === LABEL)
+  if (!label) label = await gapi(token, "labels", { method: "POST", body: JSON.stringify({ name: LABEL, labelListVisibility: "labelShow", messageListVisibility: "show" }) })
+  await setSecret("leads_label_id", label.id)
+  return label.id as string
+}
+const b64urlDecode = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)))
+function htmlToText(h: string) {
+  return h.replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|tr|h\d)>/gi, "\n").replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim()
+}
+function messageText(payload: any) {
+  let plain = "", html = ""
+  const files: string[] = []
+  const walk = (part: any) => {
+    if (!part) return
+    if (part.filename) files.push(part.filename)
+    else if (part.mimeType === "text/plain" && part.body?.data && !plain) plain = b64urlDecode(part.body.data)
+    else if (part.mimeType === "text/html" && part.body?.data && !html) html = b64urlDecode(part.body.data)
+    for (const c of part.parts || []) walk(c)
+  }
+  walk(payload)
+  let text = plain || htmlToText(html)
+  // Drop the quoted earlier conversation.
+  const cut = text.search(/\n(On .{5,200}wrote:|-{2,}\s*Original Message\s*-{2,}|From: .+\nSent: )/i)
+  if (cut > 0) text = text.slice(0, cut)
+  text = text.split("\n").filter((l) => !/^\s*>/.test(l)).join("\n").trim()
+  return { text: text.slice(0, 8000), files }
+}
+const header = (m: any, name: string) => (m.payload?.headers || []).find((h: any) => h.name.toLowerCase() === name.toLowerCase())?.value || ""
+function parseFrom(v: string) {
+  const m = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(v)
+  return m ? { name: m[1].trim(), email: m[2].trim().toLowerCase() } : { name: "", email: v.trim().toLowerCase() }
+}
+
+const CLASSIFY_TOOL = {
+  name: "classify_email",
+  description: "Classify an email that arrived at an electrical contractor's info@ inbox.",
+  input_schema: {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: ["lead", "reply", "other"], description: "lead = someone asking for electrical/low-voltage work or a quote; reply = about a proposal we already sent; other = vendors, sales pitches, spam, receipts, job seekers, anything else" },
+      accepting: { type: "boolean", description: "reply only: true when the customer clearly accepts/approves the proposal without asking for changes" },
+      confidence: { type: "number", description: "0 to 1" },
+      summary: { type: "string", description: "One plain sentence for the team" },
+      title: { type: "string", description: "lead only: short job title, e.g. 'Garage EV charger circuit'" },
+      job_type: { type: "string", enum: ["residential", "commercial"] },
+      customer: { type: "object", properties: { name: { type: "string" }, company: { type: "string" }, email: { type: "string" }, phone: { type: "string" }, address: { type: "string" }, city: { type: "string" }, state: { type: "string" }, zip: { type: "string" } } },
+      site: { type: "object", description: "job site if different from the customer's address", properties: { address: { type: "string" }, city: { type: "string" }, state: { type: "string" }, zip: { type: "string" } } },
+    },
+    required: ["kind", "confidence", "summary"],
+  },
+}
+async function classify(key: string, mail: { from: string; fromName: string; subject: string; text: string; files: string[] }, proposalContext: string) {
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST", headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+    body: JSON.stringify({
+      model: "claude-haiku-5-5", max_tokens: 800, tools: [CLASSIFY_TOOL], tool_choice: { type: "tool", name: "classify_email" },
+      system: "You sort email for Empire Electric & Integrated Technologies, an electrical and low-voltage contractor in Sparks/Reno, Nevada. Be conservative: only call something a lead when a person is asking for work or pricing. Only set accepting when the message is a clear yes to the proposal with no requested changes.",
+      messages: [{ role: "user", content: `${proposalContext ? proposalContext + "\n\n" : ""}From: ${mail.fromName} <${mail.from}>\nSubject: ${mail.subject}\nAttachments: ${mail.files.join(", ") || "none"}\n\n${mail.text}` }],
+    }),
+  })
+  const j = await r.json()
+  if (!r.ok) throw new Error(j?.error?.message ? `AI error: ${j.error.message}` : `AI error (${r.status}).`)
+  return (j.content || []).find((c: any) => c.type === "tool_use")?.input || { kind: "other", confidence: 0, summary: "Couldn't classify." }
+}
+
+async function submitLead(p: any) {
+  const s = await loadSettings()
+  await db.from("proposals").update({ status: "review", stage: "first", submitted_at: new Date().toISOString() }).eq("id", p.id).eq("status", "draft")
+  const first = s.first_approver ? (await db.from("employees").select("email").eq("id", s.first_approver).maybeSingle()).data : null
+  if (first?.email) await notifyStaff(first.email, `New lead proposal to review: ${p.number} ${p.title}`, [
+    `A lead came in from ${p.customer?.name || p.lead?.from || "a customer"} (${p.lead?.from || ""}). The estimator drafted proposal ${p.number}: ${p.title}, ${money(p.total)}.`,
+    "Review it, make changes if needed, and approve it for Jacob's final OK.",
+  ], p.id)
+}
+
+async function selfCall(body: Record<string, unknown>) {
+  const key = await getSecret("cron_key")
+  await fetch(`${SUPABASE_URL}/functions/v1/proposals`, { method: "POST", headers: { "Content-Type": "application/json", "x-cron-key": key }, body: JSON.stringify(body) }).catch((e) => console.error("selfCall", e))
+}
+
+async function createLeadProposal(im: any, cls: any, text: string, files: string[], s: any) {
+  const c = cls.customer || {}
+  const email = (EMAIL_RE.test(c.email || "") ? c.email : im.from_addr || "").toLowerCase()
+  const { data: known } = email ? await db.from("customers").select("*").ilike("email", email).limit(1).maybeSingle() : { data: null }
+  const customer = known
+    ? { name: known.name, company: known.company, contact_name: known.contact_name || known.name, email: known.email || email, phone: known.phone || c.phone || "", address: known.address || "", city: known.city || "", state: known.state || "NV", zip: known.zip || "" }
+    : { name: c.name || im.from_name || "", company: c.company || "", contact_name: c.name || im.from_name || "", email, phone: c.phone || "", address: c.address || "", city: c.city || "", state: c.state || "NV", zip: c.zip || "" }
+  const site = cls.site?.address ? { separate: true, ...cls.site } : {}
+  const { data: prop, error } = await db.from("proposals").insert({
+    source: "email", status: "draft", kind: cls.job_type === "commercial" ? "commercial" : "residential", title: (cls.title || im.subject || "New lead").slice(0, 120),
+    customer_id: known?.id || null, customer, site, prepared_by: "oscar", created_by: null,
+    lead: { from: im.from_addr, from_name: im.from_name, subject: im.subject, body: text + (files.length ? `\n\n[Attachments: ${files.join(", ")}]` : ""), message_id: im.message_id, thread_id: im.thread_id, received_at: im.received_at, inbox_id: im.id },
+    ai_busy: !!s.inbox_auto_draft,
+  }).select("id,number").single()
+  if (error) throw new Error("Couldn't create the proposal: " + error.message)
+  await db.from("inbox_messages").update({ proposal_id: prop.id }).eq("id", im.id)
+  if (s.inbox_auto_draft) await selfCall({ action: "draft_internal", id: prop.id })
+  else {
+    const first = s.first_approver ? (await db.from("employees").select("email").eq("id", s.first_approver).maybeSingle()).data : null
+    if (first?.email) await notifyStaff(first.email, `New lead: ${im.subject}`, [`New lead from ${im.from_name || im.from_addr}. Auto-drafting is off, so open it and draft when ready.`], prop.id)
+  }
+  return prop
+}
+
+async function pollInbox() {
+  const s = await loadSettings()
+  if (!s.inbox_enabled) return { skipped: "disabled" }
+  if (!(await getSecret("leads_refresh_token"))) return { skipped: "not connected" }
+  const key = await getSecret("anthropic_api_key")
+  const results: any[] = []
+  try {
+    const token = await gmailToken("leads")
+    const ours = (await getSecret("leads_email")).toLowerCase()
+    const since = Number(await getSecret("leads_connected_at") || 0)
+    const labelId = await ensureLabel(token)
+    const list = await gapi(token, `messages?maxResults=10&q=${encodeURIComponent(`in:inbox newer_than:3d -label:${LABEL}`)}`)
+    for (const ref of list.messages || []) {
+      const mark = () => gapi(token, `messages/${ref.id}/modify`, { method: "POST", body: JSON.stringify({ addLabelIds: [labelId] }) }).catch(() => {})
+      const { data: seen } = await db.from("inbox_messages").select("id").eq("gmail_id", ref.id).maybeSingle()
+      if (seen) { await mark(); continue }
+      const m = await gapi(token, `messages/${ref.id}?format=full`)
+      if (Number(m.internalDate) < since) { await mark(); continue }
+      const from = parseFrom(header(m, "From")), subject = header(m, "Subject")
+      const { text, files } = messageText(m.payload)
+      const base = { gmail_id: m.id, thread_id: m.threadId, message_id: header(m, "Message-ID"), from_addr: from.email, from_name: from.name, subject, snippet: (m.snippet || "").slice(0, 300), received_at: new Date(Number(m.internalDate)).toISOString() }
+      const { data: im, error: insErr } = await db.from("inbox_messages").insert(base).select("*").single()
+      if (insErr) { await mark(); continue }   // another run got it first
+      try {
+        const auto = header(m, "Auto-Submitted"), prec = header(m, "Precedence").toLowerCase()
+        const skipReason =
+          from.email.endsWith("@empireelectricnv.com") || from.email === ours ? "From our own address" :
+          /(no-?reply|mailer-daemon|postmaster|notifications?@|bounce)/i.test(from.email) ? "Automated sender" :
+          header(m, "List-Unsubscribe") || ["bulk", "list", "junk"].includes(prec) ? "Newsletter or mailing list" :
+          auto && auto.toLowerCase() !== "no" ? "Auto-generated message" : ""
+        if (skipReason) { await db.from("inbox_messages").update({ kind: "skipped", summary: skipReason }).eq("id", im.id); await mark(); results.push({ id: m.id, kind: "skipped" }); continue }
+        if (!key) throw new Error("Add the Anthropic API key in Proposals → Settings.")
+
+        // Is this about a proposal we sent? Match the EP number or the original lead thread.
+        const num = /EP-\d{6}-\d{2}/i.exec(`${subject} ${text}`)?.[0]?.toUpperCase()
+        let related: any = null
+        if (num) related = (await db.from("proposals").select("*").eq("number", num).maybeSingle()).data
+        if (!related) related = (await db.from("proposals").select("*").eq("lead->>thread_id", m.threadId).not("sent_at", "is", null).limit(1).maybeSingle()).data
+        const ctx = related ? `This email may be about proposal ${related.number} ("${related.title}", ${money(related.total)}) that we sent to ${related.customer?.email}. Its status is ${related.status}.` : ""
+        const cls: any = await classify(key, { from: from.email, fromName: from.name, subject, text, files }, ctx)
+
+        if (related && (cls.kind === "reply" || cls.kind === "lead")) {
+          const isYes = cls.accepting && Number(cls.confidence) >= 0.6 && ["sent", "viewed"].includes(related.status)
+          await db.from("inbox_messages").update({ kind: isYes ? "acceptance" : "reply", summary: cls.summary, proposal_id: related.id }).eq("id", im.id)
+          if (isYes) {
+            await db.from("proposals").update({ reply_flag: { inbox_id: im.id, from: from.email, from_name: from.name, at: base.received_at, excerpt: text.slice(0, 600), summary: cls.summary, confidence: cls.confidence } }).eq("id", related.id)
+            const jacob = (await db.from("employees").select("email").eq("is_super", true).limit(1).maybeSingle()).data
+            if (jacob?.email) await notifyStaff(jacob.email, `Looks like a yes: ${related.number} ${related.title}`, [`${from.name || from.email} replied to proposal ${related.number} and it reads like an acceptance: "${cls.summary}"`, "Open it and click Confirm acceptance to create the job, or dismiss the flag if it isn't a yes."], related.id)
+          }
+        } else if (cls.kind === "lead" && Number(cls.confidence) >= 0.5) {
+          await db.from("inbox_messages").update({ kind: "lead", summary: cls.summary }).eq("id", im.id)
+          await createLeadProposal(im, cls, text, files, s)
+        } else {
+          await db.from("inbox_messages").update({ kind: cls.kind === "reply" ? "reply" : "other", summary: cls.summary }).eq("id", im.id)
+        }
+        await mark(); results.push({ id: m.id, kind: cls.kind })
+      } catch (e) {
+        await db.from("inbox_messages").update({ kind: "error", error: (e as Error).message }).eq("id", im.id)
+        results.push({ id: m.id, error: (e as Error).message })
+      }
+    }
+    await db.from("proposal_settings").update({ inbox_last_check: new Date().toISOString(), inbox_last_error: null }).eq("id", 1)
+  } catch (e) {
+    await db.from("proposal_settings").update({ inbox_last_check: new Date().toISOString(), inbox_last_error: (e as Error).message }).eq("id", 1)
+    return { error: (e as Error).message }
+  }
+  return { ok: true, results }
+}
+
+async function inboxAction(me: any, b: any) {
+  switch (b.action) {
+    case "inbox_status": {
+      const s = await loadSettings()
+      return json({ connected: !!(await getSecret("leads_refresh_token")), email: await getSecret("leads_email"), has_client: !!(await getSecret("gmail_client_id")),
+        redirect_uri: LEADS_REDIRECT, enabled: s.inbox_enabled, auto_draft: s.inbox_auto_draft, last_check: s.inbox_last_check, last_error: s.inbox_last_error })
+    }
+    case "inbox_check": return json(await pollInbox())
+    case "make_lead": {
+      const { data: im } = await db.from("inbox_messages").select("*").eq("id", String(b.inbox_id || "")).maybeSingle()
+      if (!im) return json({ error: "Email not found." }, 404)
+      if (im.proposal_id && im.kind === "lead") return json({ ok: true, id: im.proposal_id })
+      const s = await loadSettings()
+      const token = await gmailToken("leads")
+      const m = await gapi(token, `messages/${im.gmail_id}?format=full`)
+      const { text, files } = messageText(m.payload)
+      const prop = await createLeadProposal(im, { title: im.subject, customer: { name: im.from_name, email: im.from_addr } }, text, files, s)
+      await db.from("inbox_messages").update({ kind: "lead", summary: (im.summary || "") + ` (made a lead by ${me.name})` }).eq("id", im.id)
+      return json({ ok: true, id: prop.id })
+    }
+  }
+  if (!me.is_super) return json({ error: "Only Jacob can change the lead inbox connection." }, 403)
+  switch (b.action) {
+    case "inbox_auth_url": {
+      const id = await getSecret("gmail_client_id")
+      if (!id) return json({ error: "Set up the Google app first (Offers → Email setup)." }, 400)
+      const state = randomToken(24)
+      await setSecret("leads_oauth_state", JSON.stringify({ state, at: Date.now() }))
+      const q = new URLSearchParams({ client_id: id, redirect_uri: LEADS_REDIRECT, response_type: "code", access_type: "offline", prompt: "consent", state, login_hint: "info@empireelectricnv.com",
+        scope: "openid email https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send" })
+      return json({ url: `https://accounts.google.com/o/oauth2/v2/auth?${q}` })
+    }
+    case "inbox_disconnect": {
+      await db.from("app_secrets").delete().in("key", ["leads_refresh_token", "leads_email", "leads_label_id", "leads_connected_at"])
+      return json({ ok: true })
+    }
+  }
+  return null
+}
+
+async function leadsCallback(url: URL) {
+  const back = (q: string) => Response.redirect(`${SITE}/#/proposals/settings?${q}`, 302)
+  if (url.searchParams.get("error")) return back("inbox=denied")
+  const code = url.searchParams.get("code"), state = url.searchParams.get("state")
+  let saved: any = {}
+  try { saved = JSON.parse(await getSecret("leads_oauth_state") || "{}") } catch { /* */ }
+  if (!code || !state || state !== saved.state || Date.now() - (saved.at || 0) > 15 * 60 * 1000) return back("inbox=expired")
+  await db.from("app_secrets").delete().eq("key", "leads_oauth_state")
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ code, client_id: await getSecret("gmail_client_id"), client_secret: await getSecret("gmail_client_secret"), redirect_uri: LEADS_REDIRECT, grant_type: "authorization_code" }) })
+  const j = await r.json()
+  if (!r.ok || !j.refresh_token) { console.error("leads oauth", j); return back("inbox=failed") }
+  let email = ""
+  try { email = JSON.parse(atob(j.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).email || "" } catch { /* */ }
+  await setSecret("leads_refresh_token", j.refresh_token); await setSecret("leads_email", email)
+  await setSecret("leads_connected_at", String(Date.now())); await db.from("app_secrets").delete().eq("key", "leads_label_id")
+  return back("inbox=connected")
+}
+
 // ─── router ──────────────────────────────────────────────────────────────────
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors })
+  if (req.method === "GET" && new URL(req.url).pathname.endsWith("/google-callback")) return leadsCallback(new URL(req.url))
   if (req.method !== "POST") return json({ error: "Method not allowed." }, 405)
   let b: any
   try { b = await req.json() } catch { return json({ error: "Bad request." }, 400) }
@@ -506,6 +801,19 @@ Deno.serve(async (req) => {
   if (b.action === "public_get") return publicGet(String(b.token || ""))
   if (b.action === "public_accept") return publicAccept(req, b)
   if (b.action === "public_decline") return publicDecline(b)
+
+  // Scheduler and the function's own background calls.
+  const cronKey = req.headers.get("x-cron-key")
+  if (cronKey) {
+    if (cronKey !== await getSecret("cron_key")) return json({ error: "Unauthorized." }, 401)
+    if (b.action === "poll_inbox") return json(await pollInbox())
+    if (b.action === "draft_internal") {
+      // @ts-ignore EdgeRuntime is provided by Supabase
+      EdgeRuntime.waitUntil(runDraft(String(b.id || ""), BOT, "", { autoSubmit: true }))
+      return json({ ok: true })
+    }
+    return json({ error: "Unknown action." }, 400)
+  }
 
   const me = await caller(req)
   if (!me) return json({ error: "Please sign in again." }, 401)
@@ -520,5 +828,6 @@ Deno.serve(async (req) => {
     await setSecret("anthropic_api_key", k)
     return json({ ok: true })
   }
+  if (String(b.action || "").startsWith("inbox_") || b.action === "make_lead") { const r = await inboxAction(me, b); if (r) return r }
   return staffAction(me, s, b)
 })
