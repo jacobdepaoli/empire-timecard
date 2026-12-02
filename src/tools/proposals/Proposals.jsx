@@ -118,7 +118,7 @@ const KIND = { lead: ["Lead", GD, GSOFT], acceptance: ["Looks like a yes", GD, G
 // in as info@) or share admin@'s. Then: add the redirect address to that app, and Connect (Jacob only).
 function ConnectInbox({ st, user, onError, onChanged }) {
   const [busy, setBusy] = useState(""); const [copied, setCopied] = useState(false)
-  const [edit, setEdit] = useState(false); const [cid, setCid] = useState(""); const [csec, setCsec] = useState("")
+  const [edit, setEdit] = useState(!st.own_client); const [cid, setCid] = useState(""); const [csec, setCsec] = useState("")
   const connect = async () => { setBusy("connect"); const r = await callProposals({ action: "inbox_auth_url" }); setBusy(""); if (r.error) onError(r.error); else location.href = r.url }
   const saveClient = async (clear) => {
     setBusy("client"); const r = await callProposals({ action: "inbox_set_client", client_id: clear ? "" : cid.trim(), client_secret: clear ? "" : csec.trim() }); setBusy("")
@@ -137,12 +137,13 @@ function ConnectInbox({ st, user, onError, onChanged }) {
           {!edit && <button style={{ ...s.btnGhost, fontSize: 13, padding: "2px 4px", color: GD, fontWeight: 700 }} onClick={() => setEdit(true)}>{st.own_client ? "Change" : "Use info@'s own app"}</button>}
           {edit && (
             <div style={{ background: PANEL, borderRadius: 10, padding: 12, marginTop: 6 }}>
+              <div style={{ fontSize: 13, color: INK, fontWeight: 700, marginBottom: 4 }}>Paste info@'s Google app here, then Save</div>
               <div style={{ fontSize: 13, color: MUTED, marginBottom: 8 }}>In Google Cloud → Credentials (signed in as info@), open the OAuth client and copy its Client ID and Client secret (use the copy button next to the secret).</div>
               <input style={{ ...s.input, marginBottom: 8 }} placeholder="Client ID (…apps.googleusercontent.com)" value={cid} onChange={(e) => setCid(e.target.value)} />
               <input style={{ ...s.input, marginBottom: 8 }} placeholder="Client secret" type="password" value={csec} onChange={(e) => setCsec(e.target.value)} />
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button style={{ ...s.btnPrimary, width: "auto", padding: "8px 16px", fontSize: 13 }} disabled={!!busy} onClick={() => saveClient(false)}>{busy === "client" ? "Saving…" : "Save"}</button>
-                <button style={{ ...s.btnSecondary, fontSize: 13 }} onClick={() => setEdit(false)}>Cancel</button>
+                {st.own_client && <button style={{ ...s.btnSecondary, fontSize: 13 }} onClick={() => setEdit(false)}>Cancel</button>}
                 {st.own_client && <button style={{ ...s.btnGhost, fontSize: 13 }} disabled={!!busy} onClick={() => saveClient(true)}>Go back to admin@'s app</button>}
               </div>
             </div>
