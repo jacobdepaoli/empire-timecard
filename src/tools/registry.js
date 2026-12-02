@@ -31,7 +31,7 @@ export const TOOLS = [
   { id: "resources",     name: "Resources",     icon: "folder",    desc: "Safety docs, forms, spec sheets, links",  component: Resources },
   { id: "timeoff",       name: "Time Off",      icon: "sun",       desc: "Request days off, see approvals",         component: TimeOff },
   { id: "proposals",     name: "Proposals",     icon: "file",      desc: "Walkthrough and email-lead proposals with AI pricing", component: Proposals, adminOnly: true, allow: (u) => u.is_super || u.can_propose },
-  { id: "customers",     name: "Customers",     icon: "contact",   desc: "Customers, GCs, vendors, W-9s, and insurance", component: Customers, adminOnly: true },
+  { id: "customers",     name: "Customers",     icon: "contact",   desc: "Customers, GCs, vendors, W\u20119s, and insurance", component: Customers, adminOnly: true },
   { id: "offers",        name: "Offers",        icon: "file",      desc: "Employment offer letters: build, send, e-sign", component: Offers, adminOnly: true },
   { id: "users",         name: "Users & Logins", icon: "lock",   desc: "Add logins, reset passwords, turn access on or off", component: Users, superOnly: true },
   { id: "crew",          name: "The Crew",      icon: "users",     desc: "Profiles, birthdays, who's who",          component: Crew },
