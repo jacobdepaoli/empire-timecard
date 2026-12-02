@@ -247,8 +247,8 @@ async function runDraft(id: string, me: any, instruction: string) {
       body: JSON.stringify({
         model: s.ai_model || "claude-opus-5-5", max_tokens: 8000,
         system: [{ type: "text", text: systemPrompt(s, units || [], items || []), cache_control: { type: "ephemeral" } }],
-        tools: [PROPOSAL_TOOL], tool_choice: { type: "tool", name: "write_proposal" },
-        messages: [{ role: "user", content: user }],
+        tools: [PROPOSAL_TOOL], tool_choice: { type: "auto" },
+        messages: [{ role: "user", content: user + "\n\nReturn the proposal by calling write_proposal with the completed draft." }],
       }),
     })
     const j = await r.json()
