@@ -2,7 +2,8 @@
 // Hash routes work on any static host and keep the phone's back gesture working.
 import { useEffect, useState } from "react"
 
-const read = () => location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent)
+// Anything after "?" (e.g. #/proposals/settings?inbox=connected) is a query, not part of the path.
+const read = () => location.hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean).map(decodeURIComponent)
 
 export function useRoute() {
   const [parts, setParts] = useState(read)

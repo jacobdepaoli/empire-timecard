@@ -574,7 +574,7 @@ function LeadInbox({ user, row, setRow, setErr, setMsg }) {
     const q = new URLSearchParams(location.hash.split("?")[1] || ""), r = q.get("inbox")
     if (r) {
       if (r === "connected") setMsg("Lead inbox connected. New emails will be checked every 5 minutes.")
-      else setErr(r === "denied" ? "Google sign-in was cancelled." : r === "expired" ? "That sign-in took too long. Try Connect again." : "Google didn't return access. Make sure the redirect address below is added to the Google app, then try again.")
+      else setErr(r === "denied" ? "Google sign-in was cancelled." : r === "expired" ? "That sign-in took too long. Try Connect again." : "Google turned down the connection. The usual cause is a wrong client secret: in Google Cloud click + Add secret, copy the new one, paste it here with the Client ID, Save, and Connect again.")
       history.replaceState(null, "", "#/proposals/settings")
     }
   }, [])
