@@ -91,3 +91,6 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.check_pdf_key(text) from public;
 grant execute on function public.check_pdf_key(text) to anon, authenticated;
+
+-- Trigger function only; not callable over the API. (migration offers_guard_revoke_execute)
+revoke execute on function public.guard_offer_update() from public, anon, authenticated;
