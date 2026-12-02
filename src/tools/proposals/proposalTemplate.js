@@ -1,0 +1,271 @@
+// Empire Electric proposal template + pricing engine.
+// Shared by the hub's Proposals tool (preview) and the `proposals` Edge Function (PDFs, totals).
+// Keep it dependency-free. The Edge Function deploys an identical copy:
+//   supabase/functions/proposals/proposalTemplate.js
+//
+// Pricing rules (Jacob, 2026-12-02):
+//   labor     = hours × labor rate ($130/hr), hours = qty × hours-per-unit × difficulty factor
+//   materials = Home Depot price + 20%; no Home Depot price → our cost + 30%; or a typed price
+//   other     = typed price (permits, rentals, allowances)
+// No sales tax on anything.
+
+export const PREPARERS = {
+  jacob:   { name: 'Jacob DePaoli', title: 'Director of Electrical & Integrated Technologies', email: 'jacob@empireelectricnv.com' },
+  oscar:   { name: 'Oscar Guzman Contreras', title: 'Project Manager / Field Superintendent', email: 'oscar@empireelectricnv.com' },
+  candace: { name: 'Candace DePaoli', title: 'Electrical Division Controller', email: 'candace@empireelectricnv.com' },
+};
+
+export const DEFAULT_SETTINGS = {
+  laborRate: 130,
+  depotMarkup: 20,
+  costMarkup: 30,
+  validDays: 30,
+  paymentTerms: 'A 50% deposit is due at acceptance to schedule the work and order materials. The balance is due upon completion.',
+  warranty: 'Our workmanship is warranted for one year from completion. Manufacturer warranties apply to equipment and devices.',
+};
+
+export const DIFFICULTY = [
+  [1, 'Standard (new work, open framing)'],
+  [1.15, 'Moderate (finished space, some fishing)'],
+  [1.3, 'Difficult (old work, occupied home, tight access)'],
+  [1.5, 'Very difficult (plaster, attic/crawl, heavy fishing)'],
+];
+
+// ---------- pricing ----------
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+export function materialUnitPrice(line, s = DEFAULT_SETTINGS) {
+  if (line.basis === 'manual' || (line.price != null && line.price !== '' && !line.depot && !line.cost)) return r2(line.price);
+  if (Number(line.depot) > 0) return r2(Number(line.depot) * (1 + Number(s.depotMarkup) / 100));
+  if (Number(line.cost) > 0) return r2(Number(line.cost) * (1 + Number(s.costMarkup) / 100));
+  return r2(line.price);
+}
+
+export function lineHours(line, difficulty = 1) {
+  if (line.type !== 'labor') return 0;
+  return r2(Number(line.qty || 0) * Number(line.hoursEach || 0) * Number(difficulty || 1));
+}
+
+export function lineAmount(line, s = DEFAULT_SETTINGS, difficulty = 1) {
+  const qty = Number(line.qty || 0);
+  if (line.type === 'labor') return r2(lineHours(line, difficulty) * Number(s.laborRate));
+  if (line.type === 'material') return r2(qty * materialUnitPrice(line, s));
+  return r2(qty * Number(line.price || 0));
+}
+
+// Totals for the whole proposal. Group totals are rounded to whole dollars, and the
+// grand total is the sum of what the customer sees.
+export function computeProposal(p) {
+  const s = { ...DEFAULT_SETTINGS, ...(p.settings || {}) };
+  const diff = Number(p.difficulty || 1);
+  let hours = 0, labor = 0, material = 0, other = 0, materialCost = 0;
+  const groups = (p.groups || []).map((g) => {
+    let t = 0;
+    for (const l of g.lines || []) {
+      const a = lineAmount(l, s, diff);
+      t += a;
+      if (l.type === 'labor') { labor += a; hours += lineHours(l, diff); }
+      else if (l.type === 'material') { material += a; materialCost += Number(l.qty || 0) * Number(l.cost || l.depot || 0); }
+      else other += a;
+    }
+    return { name: g.name, total: Math.round(t) };
+  });
+  const subtotal = groups.reduce((a, g) => a + g.total, 0);
+  const discount = Math.round(Number(p.discount?.amount || 0));
+  return { groups, subtotal, discount, total: Math.max(0, subtotal - discount), hours: r2(hours), labor: r2(labor), material: r2(material), other: r2(other), materialCost: r2(materialCost), settings: s };
+}
+
+// ---------- helpers ----------
+const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const parse = (iso) => { if (!iso) return null; const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+export const longDate = (iso) => { const d = parse(iso); return d ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}` : ''; };
+const shortDate = (iso) => { const d = parse(iso); return d ? `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}/${d.getFullYear()}` : ''; };
+export const money = (n) => '$' + Math.round(Number(n) || 0).toLocaleString('en-US');
+const lines = (arr) => (arr || []).filter((x) => String(x || '').trim());
+export function addDaysISO(iso, n) { const d = parse(iso) || new Date(); d.setDate(d.getDate() + Number(n || 0)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function todayISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+
+export function proposalAssets(base = '', signatures = {}) {
+  return {
+    logo: `${base}/offers/logo.svg`,
+    fonts: [400, 600, 700, 800].map((w) => [w, `${base}/proposals/fonts/Inter-${w}.woff2`]),
+    signatures,
+  };
+}
+
+// ---------- page pieces ----------
+const SLASHES_BIG = `<svg class="slashes" width="300" height="400" viewBox="0 0 300 400" aria-hidden="true"><polygon points="190,0 230,0 110,400 70,400" class="s1"/><polygon points="250,0 270,0 150,400 130,400" class="s2"/><polygon points="290,0 300,0 300,40 180,400 170,400" class="s3"/></svg>`;
+const SLASHES_SMALL = `<svg class="slashes" width="160" height="72" viewBox="0 0 160 72" aria-hidden="true"><polygon points="100,0 124,0 100,72 76,72" class="s1"/><polygon points="138,0 150,0 126,72 114,72" class="s2"/></svg>`;
+
+function footer(n, total, p) {
+  return `<div class="foot"><div>Empire Electric &amp; Integrated Technologies<br>19 Glen Carran Circle, Sparks, NV 89431</div><div class="r">info@empireelectricnv.com${p.number ? ' · ' + esc(p.number) : ''}<br>Page ${n} of ${total}</div></div>`;
+}
+function band(a, label) {
+  return `<div class="band">${SLASHES_SMALL}<img src="${a.logo}" alt="Empire Electric" class="bandlogo"><div class="bandlabel">${esc(label)}</div></div>`;
+}
+const bullet = (t) => `<div class="b"><i></i><span>${esc(t)}</span></div>`;
+const section = (num, kicker, title) => `<div class="sec"><div class="kick">${num} · ${kicker}</div><h2>${title}</h2></div>`;
+
+// ---------- main ----------
+export function renderProposalHTML(input, a) {
+  const p = { ...input };
+  const c = computeProposal(p);
+  const s = c.settings;
+  const date = p.date || todayISO();
+  const valid = p.validUntil || addDaysISO(date, s.validDays);
+  const prep = PREPARERS[p.preparedBy] || PREPARERS.jacob;
+  const cust = p.customer || {};
+  const site = p.site && p.site.separate && p.site.address ? p.site : cust;
+  const kind = p.kind === 'commercial' ? 'COMMERCIAL PROPOSAL' : 'RESIDENTIAL PROPOSAL';
+  const label = p.kind === 'commercial' ? 'COMMERCIAL PROPOSAL' : 'PROPOSAL';
+  const scope = lines(p.scope), notes = lines(p.notes), excl = lines(p.exclusions), overview = lines(p.overview);
+  const sg = p.signed || null;
+
+  const custBlock = [cust.company, cust.name && cust.name !== cust.company ? (cust.company ? 'Attn: ' : '') + cust.name : '', cust.address, [cust.city, [cust.state, cust.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')]
+    .filter(Boolean).map((x, i) => i === 0 ? `<strong>${esc(x)}</strong>` : esc(x)).join('<br>');
+  const siteBlock = [site.address, [site.city, [site.state, site.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).map(esc).join('<br>');
+
+  // Split long scope/price lists over extra pages so nothing overflows.
+  const bothFit = scope.length <= 14 && c.groups.length <= 9 && notes.length <= 3;
+  const pages = [];
+
+  // Page 1: cover
+  pages.push((n, T) => `<section class="page cover">
+    <div class="hero">${SLASHES_BIG}
+      <img src="${a.logo}" alt="Empire Electric" class="herologo">
+      <div class="grow"></div>
+      <div class="kick light">${kind}</div>
+      <h1>${esc(p.title || 'Electrical Proposal')}</h1>
+      ${p.subtitle ? `<p class="sub">${esc(p.subtitle)}</p>` : ''}
+    </div>
+    <div class="trio">
+      <div><div class="kick">PREPARED FOR</div><div class="v">${custBlock || '&nbsp;'}</div></div>
+      <div><div class="kick">PREPARED BY</div><div class="v"><strong>${esc(prep.name)}</strong><br>${esc(prep.title)}</div></div>
+      <div><div class="kick">DATE</div><div class="v"><strong>${esc(longDate(date))}</strong><br>Valid through ${esc(longDate(valid))}</div></div>
+    </div>
+    <div class="duo">
+      <div class="price"><div class="kick light">YOUR INSTALLED PRICE</div>
+        ${c.discount ? `<div class="was">Original price <s>${money(c.subtotal)}</s></div>` : ''}
+        <div class="big">${money(c.total)}</div>
+        ${c.discount ? `<div class="tag">${esc((p.discount?.label || 'DISCOUNT').toUpperCase())} · SAVE ${money(c.discount)}</div>` : ''}
+        <div class="small">Permitted, installed, tested, and cleaned up. No sales tax.</div>
+      </div>
+      <div class="ov"><div class="kick">PROJECT OVERVIEW</div>
+        ${overview.map((t) => `<p>${esc(t)}</p>`).join('') || '<p>&nbsp;</p>'}
+        ${siteBlock ? `<div class="kick" style="margin-top:6px">JOB SITE</div><p>${siteBlock}${p.gc ? `<br>General contractor: ${esc(p.gc)}` : ''}</p>` : ''}
+      </div>
+    </div>
+    <div class="grow"></div>${footer(n, T, p)}</section>`);
+
+  const scopeHTML = `${section('01', 'SCOPE OF WORK', 'What’s included')}<div class="bullets">${scope.map(bullet).join('')}</div>`;
+  const priceHTML = `${section('02', 'INVESTMENT', 'Price breakdown')}
+    <table class="tbl"><thead><tr><th>INCLUDED SCOPE</th><th class="r">PRICE</th></tr></thead><tbody>
+    ${c.groups.map((g, i) => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(g.name)}</td><td class="r">${money(g.total)}</td></tr>`).join('')}
+    ${c.discount ? `<tr class="sub"><td>Subtotal</td><td class="r">${money(c.subtotal)}</td></tr><tr><td class="green">${esc(p.discount?.label || 'Discount')}</td><td class="r green">−${money(c.discount)}</td></tr>` : ''}
+    <tr class="tot"><td>Total installed price</td><td class="r">${money(c.total)}</td></tr></tbody></table>
+    ${notes.length ? `<div class="note">${notes.map((t) => `<p>${esc(t)}</p>`).join('')}</div>` : ''}`;
+
+  if (bothFit) {
+    pages.push((n, T) => `<section class="page">${band(a, label)}${scopeHTML}${priceHTML}<div class="grow"></div>${footer(n, T, p)}</section>`);
+  } else {
+    pages.push((n, T) => `<section class="page">${band(a, label)}${scopeHTML}<div class="grow"></div>${footer(n, T, p)}</section>`);
+    pages.push((n, T) => `<section class="page">${band(a, label)}${priceHTML}<div class="grow"></div>${footer(n, T, p)}</section>`);
+  }
+
+  // Last page: terms + acceptance
+  // Jacob signs for the company on every proposal (he gives final approval on all of them).
+  const signer = a.signatures?.jacob;
+  pages.push((n, T) => `<section class="page">${band(a, label)}
+    ${section('03', 'TERMS', 'Details and exclusions')}
+    <div class="terms">
+      ${excl.length ? `<div><div class="kick">NOT INCLUDED</div>${excl.map(bullet).join('')}</div>` : ''}
+      <div><div class="kick">PAYMENT</div><p>${esc(s.paymentTerms)}</p>
+        <div class="kick">WARRANTY</div><p>${esc(s.warranty)}</p>
+        <div class="kick">VALIDITY</div><p>This proposal is valid through ${esc(longDate(valid))}. Changes to the scope after acceptance are priced as a written change order before the work is done.</p></div>
+    </div>
+    ${section('04', 'ACCEPTANCE', 'Let’s get it scheduled')}
+    <p class="acc">By signing below, the customer accepts this proposal for ${money(c.total)}, including the scope, exclusions, and terms above, and authorizes Empire Electric &amp; Integrated Technologies to schedule the work.</p>
+    <div class="sigs">
+      <div class="sig">${sg ? `<img src="${sg.signature}" alt="">` : ''}<div class="ln"></div><div class="cap">Customer signature${sg ? ' · ' + esc(sg.name) : cust.name ? ' · ' + esc(cust.name) : ''}</div></div>
+      <div class="sig"><div class="dv">${sg ? esc(shortDate(sg.date)) : ''}</div><div class="ln"></div><div class="cap">Date</div></div>
+      <div class="sig">${signer ? `<img src="${signer}" alt="">` : ''}<div class="ln"></div><div class="cap">Empire Electric · ${esc(PREPARERS.jacob.name)}</div></div>
+      <div class="sig"><div class="dv">${p.sentDate ? esc(shortDate(p.sentDate)) : ''}</div><div class="ln"></div><div class="cap">Date</div></div>
+    </div>
+    ${sg ? `<div class="audit">Accepted electronically by ${esc(sg.name)}${sg.email ? ' (' + esc(sg.email) + ')' : ''} on ${esc(sg.atText || longDate(sg.date))}${sg.ip ? ', IP ' + esc(sg.ip) : ''}, through Empire Hub.${sg.jobNumber ? ' Job ' + esc(sg.jobNumber) + '.' : ''}</div>` : ''}
+    <div class="grow"></div>${footer(n, T, p)}</section>`);
+
+  const T = pages.length;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(p.number ? p.number + ' · ' : '')}${esc(p.title || 'Proposal')}</title><style>${css(a)}</style></head><body>${pages.map((f, i) => f(i + 1, T)).join('')}</body></html>`;
+}
+
+export function previewProposalHTML(html) {
+  return html.replace('</head>', '<style>@media screen{html,body{background:#d9dcd6}body{padding:16px 0}.page{margin:0 auto 16px;box-shadow:0 4px 18px rgba(0,0,0,.18)}}</style></head>');
+}
+
+function css(a) {
+  const G = '#4aa04a', GD = '#2f7d33', INK = '#1c1b17';
+  return `${a.fonts.map(([w, u]) => `@font-face{font-family:'Inter';font-weight:${w};src:url(${u})}`).join('')}
+@page{size:letter;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#fff}
+body{font-family:Inter,Arial,Helvetica,sans-serif;color:${INK};-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:816px;height:1056px;padding:0 56px 40px;display:flex;flex-direction:column;overflow:hidden;position:relative;background:#fff;page-break-after:always;break-after:page}
+.page:last-child{page-break-after:auto;break-after:auto}
+.grow{flex-grow:1}
+.kick{font-size:12px;font-weight:700;letter-spacing:.22em;color:${GD}}
+.kick.light{color:${G}}
+.slashes{position:absolute;right:0;top:0}.s1{fill:${G};opacity:.9}.s2{fill:${G};opacity:.45}.s3{fill:${G};opacity:.2}
+.cover{padding:0 0 40px}
+.hero{position:relative;height:400px;background:${INK};border-bottom:8px solid ${G};padding:40px 56px 44px;display:flex;flex-direction:column;overflow:hidden}
+.herologo{position:relative;width:210px;height:auto}
+.hero h1{position:relative;margin:14px 0 0;font-size:44px;line-height:1.08;font-weight:800;letter-spacing:-.02em;color:#fff;max-width:560px}
+.hero .sub{position:relative;margin:16px 0 0;font-size:17px;line-height:1.5;color:#c9c8c2;max-width:520px}
+.hero .kick{position:relative;letter-spacing:.28em}
+.trio{padding:36px 56px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
+.trio>div{display:flex;flex-direction:column;gap:8px;padding-top:14px;border-top:3px solid ${G}}
+.v{font-size:14.5px;line-height:1.5}
+.duo{padding:32px 56px 0;display:grid;grid-template-columns:280px minmax(0,1fr);gap:32px;align-items:stretch}
+.price{background:${INK};padding:28px 28px 26px;display:flex;flex-direction:column;gap:6px;border-top:6px solid ${G}}
+.price .was{font-size:15px;color:#c9c8c2;margin-top:4px}
+.price .big{font-size:52px;font-weight:800;line-height:1.05;letter-spacing:-.02em;color:#fff;margin-top:4px}
+.price .tag{align-self:flex-start;margin-top:6px;background:${G};color:${INK};font-size:12px;font-weight:700;letter-spacing:.06em;padding:5px 10px}
+.price .small{font-size:13px;line-height:1.5;color:#c9c8c2;margin-top:8px}
+.ov{display:flex;flex-direction:column;gap:10px}
+.ov p{margin:0;font-size:14.5px;line-height:1.6;color:#34332e}
+.foot{margin-top:0;padding-top:16px;border-top:1px solid #dadcd6;display:flex;justify-content:space-between;align-items:center;gap:24px;font-size:12px;line-height:1.5;color:#6e6c66}
+.cover .foot{margin:0 56px}
+.foot .r{text-align:right}
+.band{position:relative;margin:0 -56px;height:72px;background:${INK};border-bottom:5px solid ${G};padding:0 56px;display:flex;justify-content:space-between;align-items:center;overflow:hidden}
+.bandlogo{position:relative;height:40px;width:auto}
+.bandlabel{position:relative;font-size:12px;font-weight:600;letter-spacing:.18em;color:#c9c8c2;margin-right:110px}
+.sec{margin-top:30px;display:flex;flex-direction:column;gap:6px}
+.sec h2{margin:0;font-size:26px;font-weight:800;letter-spacing:-.01em}
+.bullets{margin-top:16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px;row-gap:10px}
+.b{display:flex;gap:12px;align-items:flex-start;font-size:13px;line-height:1.5;color:#34332e;margin-bottom:6px}
+.bullets .b{margin:0}
+.b i{width:10px;height:10px;background:${G};margin-top:5px;flex-shrink:0;transform:skewX(-18deg)}
+.tbl{margin-top:16px;width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{background:${INK};color:#fff;text-align:left;padding:12px 16px;font-size:12px;font-weight:700;letter-spacing:.16em}
+.tbl td{padding:11px 16px;border-bottom:1px solid #dadcd6}
+.tbl .r{text-align:right;font-variant-numeric:tabular-nums;width:160px}
+.tbl tr.alt td{background:#f6f7f4}
+.tbl tr.sub td{border-top:2px solid ${INK};font-weight:700}
+.tbl .green{color:${GD};font-weight:700}
+.tbl tr.tot td{border-top:3px solid ${G};background:#f6f7f4;padding:16px;font-size:16px;font-weight:800}
+.tbl tr.tot td.r{font-size:22px;color:${GD}}
+.note{margin-top:18px;background:#f6f7f4;border-top:3px solid ${G};padding:12px 20px;font-size:13px;line-height:1.6;color:#34332e}
+.note p{margin:0 0 4px}
+.terms{margin-top:14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+.terms p{margin:6px 0 14px;font-size:13px;line-height:1.55;color:#34332e}
+.terms .kick{margin-bottom:8px}
+.acc{margin:14px 0 0;font-size:13.5px;line-height:1.6;color:#34332e}
+.sigs{margin-top:30px;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);column-gap:40px;row-gap:34px}
+.sig{position:relative;display:flex;flex-direction:column;gap:8px;padding-top:42px}
+.sig img{position:absolute;left:6px;bottom:30px;max-height:52px;max-width:220px}
+.sig .dv{position:absolute;left:6px;bottom:32px;font-size:14px}
+.sig .ln{border-bottom:1px solid ${INK}}
+.sig .cap{font-size:12px;color:#6e6c66}
+.audit{margin-top:16px;font-size:10px;line-height:1.4;color:#6e6c66}
+`;
+}

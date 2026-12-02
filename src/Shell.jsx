@@ -88,7 +88,7 @@ export function Home({ user, onLogout }) {
   }, [user.id])
 
   const first = user.name.split(" ")[0]
-  const tools = TOOLS.filter((t) => (!t.adminOnly || user.is_admin) && (!t.superOnly || user.is_super))
+  const tools = TOOLS.filter((t) => (!t.adminOnly || user.is_admin) && (!t.superOnly || user.is_super) && (!t.allow || t.allow(user)))
 
   return (
     <div style={{ minHeight: "100vh", background: BG }}>

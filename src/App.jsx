@@ -9,6 +9,7 @@ import { Home, ToolShell } from "./Shell.jsx"
 import { TOOLS } from "./tools/registry.js"
 import { MyProfile } from "./tools/crew/Crew.jsx"
 import SignOffer from "./tools/offers/SignOffer.jsx"
+import SignProposal from "./tools/proposals/SignProposal.jsx"
 
 export default function App() {
   const [user, setUser] = useState(null)
@@ -23,7 +24,11 @@ export default function App() {
     if (!data || !data.active) {
       setAuthErr(data ? "This account has been deactivated. Contact the office." : "No employee profile is linked to this login.")
       await supabase.auth.signOut(); setUser(null)
-    } else { setAuthErr(""); setUser(data) }
+    } else {
+      // Proposals access comes from proposal_settings.users (checked in the database).
+      const { data: cp } = data.is_admin ? await supabase.rpc("can_propose") : { data: false }
+      setAuthErr(""); setUser({ ...data, can_propose: !!cp })
+    }
     setLoading(false)
   }
 
@@ -44,6 +49,7 @@ export default function App() {
 
   // Public offer signing page: candidates have no hub login.
   if (route[0] === "offer") return <SignOffer token={route[1] || ""} />
+  if (route[0] === "proposal") return <SignProposal token={route[1] || ""} />
   if (loading) return <div style={{ ...s.loadScreen, background: "#1C1B17" }}><Logo height={100} variant="dark" /><Icon name="spinner" size={26} color={G} spin /></div>
   if (!user) return <Login notice={authErr} />
   if (user.must_change_password) return <ChangePassword user={user} onDone={setUser} />
@@ -52,7 +58,7 @@ export default function App() {
   if (toolId === "i") return null
   if (toolId === "profile") return <ToolShell user={user} title="My Profile" icon="user"><MyProfile user={user} setUser={setUser} /></ToolShell>
 
-  const tool = TOOLS.find((t) => t.id === toolId && (!t.adminOnly || user.is_admin) && (!t.superOnly || user.is_super))
+  const tool = TOOLS.find((t) => t.id === toolId && (!t.adminOnly || user.is_admin) && (!t.superOnly || user.is_super) && (!t.allow || t.allow(user)))
   if (!tool) return <Home user={user} onLogout={logout} />
 
   const Tool = tool.component

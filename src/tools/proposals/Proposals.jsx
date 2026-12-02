@@ -1,0 +1,523 @@
+// ─── Proposals: walkthrough + email-lead proposals with AI drafting and approvals ─────
+// Who: Jacob (super), plus emails in proposal_settings.users (Oscar, Candace).
+// Flow: New walkthrough → fill customer/site/notes → "Draft with AI" → edit lines or tell the estimator
+// what to change → Submit (Oscar/Candace: Jacob approves) or Send (Jacob) → customer accepts online →
+// job + job number created automatically.
+// Routes: #/proposals · #/proposals/<id> · #/proposals/settings
+import { useEffect, useMemo, useRef, useState } from "react"
+import { supabase } from "../../supabase.js"
+import { s, G, GD, GSOFT, INK, MUTED, FAINT, BORDER, PANEL, WARN, WSOFT, DANGER } from "../../theme.js"
+import { Icon, Modal } from "../../ui.jsx"
+import { go } from "../../router.js"
+import { renderProposalHTML, previewProposalHTML, proposalAssets, computeProposal, lineAmount, lineHours, materialUnitPrice, money, DIFFICULTY, PREPARERS } from "./proposalTemplate.js"
+
+export const canUseProposals = (user) => !!user && (user.is_super || user.can_propose)
+
+export async function callProposals(body) {
+  const { data, error } = await supabase.functions.invoke("proposals", { body })
+  if (error) {
+    try { const j = await error.context?.json?.(); if (j?.error) return { error: j.error } } catch { /* */ }
+    return { error: "Couldn't reach the server. Try again." }
+  }
+  return data || {}
+}
+
+const STATUS = {
+  draft: ["Draft", MUTED, "#eef0f2"], review: ["Needs approval", WARN, WSOFT], approved: ["Approved", GD, GSOFT],
+  sent: ["Sent", "#1d4ed8", "#e8efff"], viewed: ["Opened", "#7c3aed", "#f1eafe"], accepted: ["Accepted", GD, GSOFT],
+  declined: ["Declined", DANGER, "#fdecea"], void: ["Void", FAINT, "#f1f1ef"],
+}
+const Status = ({ p }) => {
+  const [l, c, b] = STATUS[p.status] || STATUS.draft
+  const label = p.status === "review" ? (p.stage === "first" ? "Needs Oscar's OK" : "Needs Jacob's OK") : l
+  return <span style={s.badge(c, b)}>{label}</span>
+}
+const fmt = (iso) => (iso ? new Date(iso).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "")
+const prepKey = (user) => (String(user?.email || "").split("@")[0] || "jacob").toLowerCase()
+const settingsFromRow = (r) => r && ({ laborRate: Number(r.labor_rate), depotMarkup: Number(r.depot_markup), costMarkup: Number(r.cost_markup), validDays: r.valid_days, paymentTerms: r.payment_terms, warranty: r.warranty })
+
+function useSigs() {
+  const [sigs, set] = useState({})
+  useEffect(() => { supabase.from("offer_signatures").select("signer,data_url").then(({ data }) => set(Object.fromEntries((data || []).map((r) => [r.signer, r.data_url])))) }, [])
+  return sigs
+}
+
+export function DocPreview({ html, width = 816, pageH = 1056 }) {
+  const box = useRef(null); const [w, setW] = useState(600)
+  useEffect(() => { const ro = new ResizeObserver(([e]) => setW(e.contentRect.width)); if (box.current) ro.observe(box.current); return () => ro.disconnect() }, [])
+  const pages = Math.max(1, (html.match(/<section class="page/g) || []).length)
+  const scale = Math.min(1, w / width), H = pages * pageH + (pages + 1) * 16 + 16
+  return (
+    <div ref={box} style={{ width: "100%", height: H * scale, overflow: "hidden", borderRadius: 12, background: "#d9dcd6" }}>
+      <iframe title="Proposal preview" srcDoc={previewProposalHTML(html)} sandbox="allow-same-origin" style={{ width, height: H, border: 0, transform: `scale(${scale})`, transformOrigin: "0 0", display: "block" }} />
+    </div>
+  )
+}
+
+export default function Proposals({ user, route }) {
+  if (!canUseProposals(user)) return <div style={s.alert("error")}>Proposals are limited to Jacob, Oscar, and Candace.</div>
+  if (route[1] === "settings") return <Settings user={user} />
+  if (route[1]) return <Editor user={user} id={route[1]} />
+  return <List user={user} />
+}
+
+// ─── List ────────────────────────────────────────────────────────────────────
+function List({ user }) {
+  const [rows, setRows] = useState(null); const [err, setErr] = useState(""); const [st, setSt] = useState(null); const [filter, setFilter] = useState("open")
+  useEffect(() => {
+    supabase.from("proposals").select("id,number,status,stage,title,customer,total,source,created_at,sent_at,accepted_at,job_number,last_error").order("created_at", { ascending: false })
+      .then(({ data, error }) => (error ? setErr("Couldn't load proposals.") : setRows(data)))
+    callProposals({ action: "status" }).then(setSt)
+  }, [])
+  const create = async () => {
+    const { data, error } = await supabase.from("proposals").insert({ source: "walkthrough", prepared_by: prepKey(user) }).select("id").single()
+    if (error) return setErr("Couldn't start a proposal: " + error.message)
+    go(`proposals/${data.id}`)
+  }
+  const shown = (rows || []).filter((r) => filter === "all" ? true : filter === "open" ? ["draft", "review", "approved", "sent", "viewed"].includes(r.status) : r.status === filter)
+  const mine = (rows || []).filter((r) => r.status === "review" && ((r.stage === "first" && st?.me === st?.first_approver) || (r.stage === "final" && user.is_super))).length
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {[["open", "Open"], ["review", `Needs approval${mine ? ` (${mine})` : ""}`], ["accepted", "Accepted"], ["all", "All"]].map(([k, l]) => (
+            <button key={k} onClick={() => setFilter(k)} style={{ ...s.btnGhost, background: filter === k ? INK : "transparent", color: filter === k ? "#fff" : INK, borderRadius: 20, padding: "6px 14px", fontSize: 13 }}>{l}</button>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button style={s.btnSecondary} onClick={() => go("proposals/settings")}>Settings</button>
+          <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 16px", fontSize: 13 }} onClick={create}>+ New walkthrough proposal</button>
+        </div>
+      </div>
+      {st && !st.has_ai_key && <div style={s.alert("warning")}>The AI estimator isn't connected yet. {user.is_super ? "Add the Anthropic API key in Settings." : "Ask Jacob to add the API key."} You can still build proposals by hand.</div>}
+      {st && !st.gmail_connected && <div style={s.alert("warning")}>Email isn't connected, so proposals can't be sent yet (Offers → Email setup).</div>}
+      {err && <div style={s.alert("error")}>{err}</div>}
+      {!rows ? <div style={{ color: MUTED, padding: 20 }}>Loading…</div> : shown.length === 0 ? (
+        <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40 }}>Nothing here yet.</div>
+      ) : (
+        <div style={{ ...s.card, padding: 0, overflow: "hidden" }}>
+          <table style={s.table}><thead><tr><th style={s.th}>Proposal</th><th style={s.th}>Customer</th><th style={s.th}>Status</th><th style={s.th}>Total</th><th style={s.th}>Updated</th></tr></thead>
+            <tbody>{shown.map((r) => (
+              <tr key={r.id} onClick={() => go(`proposals/${r.id}`)} style={{ cursor: "pointer" }}>
+                <td style={s.td}><div style={{ fontWeight: 700, color: INK }}>{r.title || "Untitled"}</div><div style={{ fontSize: 12, color: MUTED }}>{r.number}{r.source === "email" ? " · from email" : ""}{r.job_number ? ` · Job ${r.job_number}` : ""}</div></td>
+                <td style={s.td}>{r.customer?.company || r.customer?.name || ""}</td>
+                <td style={s.td}><Status p={r} />{r.last_error && !["accepted"].includes(r.status) && <div style={{ fontSize: 11, color: DANGER, marginTop: 3 }}>Problem: open it</div>}</td>
+                <td style={s.td}>{r.total != null ? money(r.total) : ""}</td>
+                <td style={s.td}>{fmt(r.accepted_at || r.sent_at || r.created_at)}</td>
+              </tr>))}</tbody></table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─── form bits ───────────────────────────────────────────────────────────────
+const Field = ({ label, children, half, third, hint }) => (
+  <div style={{ ...s.field, flex: third ? "1 1 110px" : half ? "1 1 160px" : "1 1 100%", minWidth: 0 }}>
+    <label style={s.label}>{label}</label>{children}{hint && <div style={{ fontSize: 11, color: FAINT, marginTop: 4 }}>{hint}</div>}
+  </div>
+)
+const Row = ({ children }) => <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>{children}</div>
+const Section = ({ title, children, right }) => (
+  <div style={{ ...s.card, padding: "16px 18px", marginBottom: 12 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+      <div style={{ fontSize: 12, fontWeight: 800, color: GD, textTransform: "uppercase", letterSpacing: ".6px" }}>{title}</div>{right}
+    </div>{children}
+  </div>
+)
+const In = ({ value, onChange, ...p }) => <input style={s.input} value={value ?? ""} onChange={(e) => onChange(e.target.value)} {...p} />
+const ListArea = ({ value, onChange, rows = 4, placeholder, disabled }) => (
+  <textarea style={{ ...s.textarea, minHeight: rows * 22 }} disabled={disabled} placeholder={placeholder} value={(value || []).join("\n")} onChange={(e) => onChange(e.target.value.split("\n"))} />
+)
+const clean = (arr) => (arr || []).map((x) => String(x).trim()).filter(Boolean)
+
+// ─── Editor ──────────────────────────────────────────────────────────────────
+function Editor({ user, id }) {
+  const [p, setP] = useState(null); const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [saving, setSaving] = useState(false)
+  const [customers, setCustomers] = useState([]); const [settings, setSettings] = useState(null); const [st, setSt] = useState(null)
+  const [busy, setBusy] = useState(""); const [ask, setAsk] = useState(""); const [returnNote, setReturnNote] = useState(null); const [confirmSend, setConfirmSend] = useState(false)
+  const sigs = useSigs(); const timer = useRef(null); const poll = useRef(null)
+
+  const load = async () => {
+    const { data, error } = await supabase.from("proposals").select("*").eq("id", id).maybeSingle()
+    if (error || !data) return setErr("Proposal not found.")
+    setP(data); return data
+  }
+  useEffect(() => {
+    load()
+    supabase.from("customers").select("*").order("company").then(({ data }) => setCustomers(data || []))
+    supabase.from("proposal_settings").select("*").eq("id", 1).single().then(({ data }) => setSettings(data))
+    callProposals({ action: "status" }).then(setSt)
+    return () => { clearTimeout(timer.current); clearInterval(poll.current) }
+  }, [id])
+  // While the estimator works, check every 3 seconds.
+  useEffect(() => {
+    clearInterval(poll.current)
+    if (p?.ai_busy) poll.current = setInterval(async () => { const d = await load(); if (d && !d.ai_busy) clearInterval(poll.current) }, 3000)
+  }, [p?.ai_busy])
+
+  const editable = p && ["draft", "review"].includes(p.status) && !p.ai_busy
+  const save = (patch) => setP((cur) => {
+    const next = { ...cur, ...patch }
+    clearTimeout(timer.current); setSaving(true)
+    timer.current = setTimeout(async () => {
+      const t = computeProposal({ ...next, settings: settingsFromRow(settings) }).total
+      const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount"]
+      const { error } = await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, next[f]])), total: t }).eq("id", id)
+      setSaving(false); if (error) setErr(error.message)
+    }, 600)
+    return next
+  })
+
+  const act = async (action, extra = {}, okMsg = "Done.") => {
+    clearTimeout(timer.current); setBusy(action); setErr(""); setMsg("")
+    const r = await callProposals({ action, id, ...extra })
+    setBusy("")
+    if (r.error) setErr(r.error); else { setMsg(okMsg); await load() }
+    return r
+  }
+  const draftAI = async (instruction = "") => {
+    // Save pending edits first so the estimator sees them.
+    clearTimeout(timer.current)
+    const t = computeProposal({ ...p, settings: settingsFromRow(settings) }).total
+    const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount"]
+    await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, p[f]])), total: t }).eq("id", id)
+    const r = await act("ai_draft", { instruction }, "")
+    if (!r.error) { setAsk(""); setP((x) => ({ ...x, ai_busy: true })) }
+  }
+  const duplicate = async () => {
+    const keep = ["kind", "title", "subtitle", "customer_id", "customer", "site", "gc", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount"]
+    const { data, error } = await supabase.from("proposals").insert({ ...Object.fromEntries(keep.map((k) => [k, p[k]])), source: "walkthrough", prepared_by: prepKey(user) }).select("id").single()
+    if (error) setErr("Couldn't duplicate."); else go(`proposals/${data.id}`)
+  }
+  const remove = async () => {
+    if (!window.confirm("Delete this proposal for good?")) return
+    const { error } = await supabase.from("proposals").delete().eq("id", id)
+    if (error) setErr("Couldn't delete."); else go("proposals")
+  }
+  const openPdf = async (path) => {
+    const { data } = await supabase.storage.from("proposals").createSignedUrl(path, 300)
+    if (data?.signedUrl) window.open(data.signedUrl, "_blank"); else setErr("Couldn't open the PDF.")
+  }
+
+  const tplSettings = (p && p.settings) || settingsFromRow(settings)
+  const totals = useMemo(() => (p ? computeProposal({ ...p, settings: tplSettings }) : null), [p, tplSettings])
+  const html = useMemo(() => p && settings ? renderProposalHTML({
+    number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc, preparedBy: p.prepared_by,
+    difficulty: p.difficulty, overview: clean(p.overview), scope: clean(p.scope), groups: p.groups, notes: clean(p.notes), exclusions: clean(p.exclusions),
+    discount: p.discount, settings: tplSettings, date: p.sent_date || undefined, sentDate: p.sent_date, validUntil: p.valid_until,
+  }, proposalAssets(location.origin, sigs)) : "", [p, settings, sigs])
+
+  if (err && !p) return <div style={s.alert("error")}>{err}</div>
+  if (!p || !settings) return <div style={{ color: MUTED, padding: 20 }}>Loading…</div>
+
+  const c = p.customer || {}, site = p.site || {}
+  const sameSite = !site.separate
+  const pickCustomer = (cid) => {
+    const x = customers.find((k) => k.id === cid)
+    if (!x) return save({ customer_id: null })
+    save({ customer_id: x.id, customer: { name: x.name, company: x.company, contact_name: x.contact_name || "", email: x.email || "", phone: x.phone || "", address: x.address || "", city: x.city || "", state: x.state || "NV", zip: x.zip || "" }, kind: x.kind === "gc" ? "commercial" : p.kind })
+  }
+  const setC = (k) => (v) => save({ customer: { ...c, [k]: v } })
+  const setS = (k) => (v) => save({ site: { ...site, [k]: v } })
+  const saveCustomer = async () => {
+    const row = { name: c.contact_name || c.name || c.company, company: c.company || "", contact_name: c.contact_name || "", email: c.email || "", phone: c.phone || "", address: c.address || "", city: c.city || "", state: c.state || "NV", zip: c.zip || "", kind: p.kind === "commercial" ? "gc" : "customer" }
+    if (!row.name) return setErr("Enter a name or company first.")
+    const q = p.customer_id ? supabase.from("customers").update(row).eq("id", p.customer_id).select().single() : supabase.from("customers").insert(row).select().single()
+    const { data, error } = await q
+    if (error) return setErr("Couldn't save the customer: " + error.message)
+    setCustomers((cs) => [...cs.filter((x) => x.id !== data.id), data].sort((a, b) => (a.company || a.name).localeCompare(b.company || b.name)))
+    save({ customer_id: data.id }); setMsg("Customer saved to the list.")
+  }
+
+  // Line-item editing
+  const groups = p.groups || []
+  const setGroups = (g) => save({ groups: g })
+  const setLine = (gi, li, patch) => setGroups(groups.map((g, i) => i !== gi ? g : { ...g, lines: g.lines.map((l, j) => j !== li ? l : { ...l, ...patch }) }))
+  const addLine = (gi, type) => setGroups(groups.map((g, i) => i !== gi ? g : { ...g, lines: [...g.lines, type === "labor" ? { type, desc: "", qty: 1, hoursEach: 1 } : type === "material" ? { type, desc: "", qty: 1, depot: 0 } : { type, desc: "", qty: 1, price: 0 }] }))
+  const delLine = (gi, li) => setGroups(groups.map((g, i) => i !== gi ? g : { ...g, lines: g.lines.filter((_, j) => j !== li) }))
+
+  const isApprover = p.status === "review" && ((p.stage === "first" && (st?.me === st?.first_approver || user.is_super)) || (p.stage === "final" && user.is_super))
+  const margin = totals.material ? Math.round((1 - totals.materialCost / totals.material) * 100) : null
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <button style={s.btnGhost} onClick={() => go("proposals")}><span style={{ display: "inline-flex", gap: 4, alignItems: "center" }}><Icon name="back" size={15} /> All proposals</span></button>
+          <div style={{ fontSize: 18, fontWeight: 800, color: INK }}>{p.title || "New proposal"}</div>
+          <span style={{ fontSize: 12, color: MUTED }}>{p.number}</span>
+          <Status p={p} />
+          {editable && <span style={{ fontSize: 12, color: FAINT }}>{saving ? "Saving…" : "Saved"}</span>}
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {p.sent_pdf_path && <button style={s.btnSecondary} onClick={() => openPdf(p.sent_pdf_path)}>Sent PDF</button>}
+          {p.signed_pdf_path && <button style={s.btnSecondary} onClick={() => openPdf(p.signed_pdf_path)}>Accepted PDF</button>}
+          {["sent", "viewed"].includes(p.status) && <button style={s.btnSecondary} disabled={!!busy} onClick={() => act("resend", {}, `Emailed again to ${c.email}.`)}>Resend</button>}
+          <button style={s.btnSecondary} onClick={duplicate}>Duplicate</button>
+          {!["accepted", "void"].includes(p.status) && p.status !== "draft" && <button style={s.btnWarn} onClick={() => window.confirm("Void this proposal? The customer's link will stop working.") && act("void", {}, "Voided.")}>Void</button>}
+          {user.is_super && <button style={s.btnDanger} onClick={remove}>Delete</button>}
+          {p.status === "draft" && !user.is_super && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 18px" }} disabled={!!busy || p.ai_busy} onClick={() => act("submit", {}, "Submitted. Jacob has been notified.")}>{busy === "submit" ? "Submitting…" : "Submit for approval"}</button>}
+          {isApprover && <button style={s.btnSecondary} onClick={() => setReturnNote("")}>Send back</button>}
+          {isApprover && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 18px" }} disabled={!!busy || p.ai_busy}
+            onClick={() => (p.stage === "final" ? setConfirmSend(true) : act("approve", {}, "Approved. Sent to Jacob for final approval."))}>{p.stage === "final" ? "Approve and send" : "Approve"}</button>}
+          {user.is_super && ["draft", "approved"].includes(p.status) && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 18px" }} disabled={!!busy || p.ai_busy} onClick={() => setConfirmSend(true)}>Send to customer</button>}
+        </div>
+      </div>
+      {err && <div style={s.alert("error")}>{err}</div>}
+      {msg && <div style={s.alert("success")}>{msg}</div>}
+      {p.last_error && <div style={s.alert("warning")}>Last problem: {p.last_error}</div>}
+      {p.status === "accepted" && <div style={s.alert("success")}>Accepted by {p.accepted_name} on {new Date(p.accepted_at).toLocaleString()}. Job {p.job_number} was created.</div>}
+
+      <div style={{ display: "flex", gap: 18, alignItems: "flex-start", flexWrap: "wrap" }}>
+        <div style={{ flex: "1 1 420px", maxWidth: 560, minWidth: 0 }}>
+          <fieldset disabled={!editable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            <Section title="Customer or GC">
+              <Field label="Pick from list">
+                <select style={s.input} value={p.customer_id || ""} onChange={(e) => pickCustomer(e.target.value)}>
+                  <option value="">New / not in list</option>
+                  {customers.map((x) => <option key={x.id} value={x.id}>{x.company || x.name}{x.kind === "gc" ? " (GC)" : ""}</option>)}
+                </select>
+              </Field>
+              <Row>
+                <Field label="Company" half><In value={c.company} onChange={setC("company")} /></Field>
+                <Field label="Contact name" half><In value={c.contact_name || c.name} onChange={(v) => save({ customer: { ...c, contact_name: v, name: v } })} /></Field>
+              </Row>
+              <Row>
+                <Field label="Email (proposal goes here)" half><In type="email" value={c.email} onChange={(v) => setC("email")(v.trim())} /></Field>
+                <Field label="Phone" half><In value={c.phone} onChange={setC("phone")} /></Field>
+              </Row>
+              <Field label="Billing address"><In value={c.address} onChange={setC("address")} /></Field>
+              <Row>
+                <Field label="City" half><In value={c.city} onChange={setC("city")} /></Field>
+                <Field label="State" third><In value={c.state} onChange={setC("state")} /></Field>
+                <Field label="ZIP" third><In value={c.zip} onChange={setC("zip")} /></Field>
+              </Row>
+              <button style={{ ...s.btnSecondary, fontSize: 12 }} onClick={saveCustomer}>{p.customer_id ? "Update customer in list" : "Save to customer list"}</button>
+            </Section>
+
+            <Section title="Job">
+              <Row>
+                <Field label="Proposal title" half><In value={p.title} onChange={(v) => save({ title: v })} placeholder="e.g. Kitchen lighting upgrade" /></Field>
+                <Field label="Type" half><select style={s.input} value={p.kind} onChange={(e) => save({ kind: e.target.value })}><option value="residential">Residential</option><option value="commercial">Commercial</option></select></Field>
+              </Row>
+              <Field label="Subtitle (optional)"><In value={p.subtitle} onChange={(v) => save({ subtitle: v })} /></Field>
+              <Field label="Job site">
+                <select style={s.input} value={sameSite ? "same" : "other"} onChange={(e) => save({ site: e.target.value === "same" ? {} : { separate: true, address: "", city: c.city || "", state: c.state || "NV" } })}>
+                  <option value="same">Same as billing address</option><option value="other">Different job site</option>
+                </select>
+              </Field>
+              {!sameSite && <><Field label="Site address"><In value={site.address} onChange={setS("address")} /></Field>
+                <Row><Field label="City" half><In value={site.city} onChange={setS("city")} /></Field><Field label="State" third><In value={site.state} onChange={setS("state")} /></Field><Field label="ZIP" third><In value={site.zip} onChange={setS("zip")} /></Field></Row></>}
+              <Row>
+                <Field label="General contractor (if any)" half>
+                  <input style={s.input} list="gc-list" value={p.gc || ""} onChange={(e) => save({ gc: e.target.value })} />
+                  <datalist id="gc-list">{customers.filter((x) => x.kind === "gc").map((x) => <option key={x.id} value={x.company || x.name} />)}</datalist>
+                </Field>
+                <Field label="Prepared by" half><select style={s.input} value={p.prepared_by} onChange={(e) => save({ prepared_by: e.target.value })}>{Object.entries(PREPARERS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}</select></Field>
+              </Row>
+              <Field label="Difficulty (multiplies labor hours)"><select style={s.input} value={p.difficulty} onChange={(e) => save({ difficulty: Number(e.target.value) })}>{DIFFICULTY.map(([v, l]) => <option key={v} value={v}>{l} ×{v}</option>)}</select></Field>
+              <Field label="Walkthrough notes" hint="Everything you saw: rooms, counts, distances, panel info, access, customer wishes. The estimator writes the proposal from this.">
+                <textarea style={{ ...s.textarea, minHeight: 150 }} value={p.walk_notes} onChange={(e) => save({ walk_notes: e.target.value })} placeholder={"e.g. Kitchen remodel. 8 new 6\" wafers on 2 dimmer zones, under-cabinet lights both runs. 2 new countertop circuits + DW/disposal + micro. Panel in garage, 200A Square D, 6 open spaces. Finished ceilings, attic access above."} />
+              </Field>
+              {p.lead && <div style={{ fontSize: 12, color: MUTED, background: PANEL, padding: 10, borderRadius: 8, whiteSpace: "pre-wrap", maxHeight: 220, overflow: "auto" }}><b>From email:</b> {p.lead.from} · {p.lead.subject}{"\n\n"}{p.lead.body}</div>}
+            </Section>
+          </fieldset>
+
+          <Section title="Estimator" right={st?.has_ai_key === false && <span style={{ fontSize: 11, color: WARN }}>API key needed</span>}>
+            {(p.ai_log || []).length === 0 && !p.ai_busy && <div style={{ fontSize: 13, color: MUTED, marginBottom: 10 }}>Fill in the customer and walkthrough notes, then let the estimator write the scope and pricing. You can edit anything after.</div>}
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 280, overflow: "auto", marginBottom: 10 }}>
+              {(p.ai_log || []).map((m, i) => (
+                <div key={i} style={{ alignSelf: m.who === "Estimator" ? "flex-start" : "flex-end", maxWidth: "88%", background: m.who === "Estimator" ? GSOFT : PANEL, borderRadius: 10, padding: "8px 11px", fontSize: 13, lineHeight: 1.45 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: m.who === "Estimator" ? GD : MUTED, marginBottom: 2 }}>{m.who}</div>{m.text}
+                </div>
+              ))}
+              {p.ai_busy && <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: GD }}><Icon name="spinner" size={16} color={G} spin /> The estimator is working. This usually takes under a minute.</div>}
+            </div>
+            {editable && <>
+              {(p.groups || []).length === 0
+                ? <button className="btn-primary" style={s.btnPrimary} disabled={!!busy || !p.walk_notes?.trim()} onClick={() => draftAI("")}>Draft proposal with AI</button>
+                : <div style={{ display: "flex", gap: 8 }}>
+                    <input style={{ ...s.input, flex: 1 }} value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Tell the estimator what to change…" onKeyDown={(e) => e.key === "Enter" && ask.trim() && draftAI(ask.trim())} />
+                    <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 16px" }} disabled={!ask.trim() || !!busy} onClick={() => draftAI(ask.trim())}>Send</button>
+                  </div>}
+            </>}
+          </Section>
+
+          {(clean(p.questions).length > 0 || clean(p.assumptions).length > 0) && (
+            <Section title="For the team (not on the proposal)">
+              {clean(p.questions).length > 0 && <><div style={{ fontSize: 12, fontWeight: 700, color: WARN, marginBottom: 4 }}>Questions for the customer</div><ul style={{ margin: "0 0 10px 18px", fontSize: 13, lineHeight: 1.5 }}>{clean(p.questions).map((q, i) => <li key={i}>{q}</li>)}</ul></>}
+              {clean(p.assumptions).length > 0 && <><div style={{ fontSize: 12, fontWeight: 700, color: MUTED, marginBottom: 4 }}>Assumptions to verify</div><ul style={{ margin: "0 0 0 18px", fontSize: 13, lineHeight: 1.5 }}>{clean(p.assumptions).map((q, i) => <li key={i}>{q}</li>)}</ul></>}
+            </Section>
+          )}
+
+          <fieldset disabled={!editable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            <Section title="Pricing" right={<span style={{ fontSize: 13, fontWeight: 800, color: INK }}>{money(totals.total)}</span>}>
+              <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12, color: MUTED, marginBottom: 12 }}>
+                <span><b style={{ color: INK }}>{totals.hours}</b> labor hrs</span><span>Labor <b style={{ color: INK }}>{money(totals.labor)}</b></span>
+                <span>Material <b style={{ color: INK }}>{money(totals.material)}</b>{margin != null && ` (${margin}% over cost)`}</span><span>Other <b style={{ color: INK }}>{money(totals.other)}</b></span>
+                <span>@ ${tplSettings.laborRate}/hr</span>
+              </div>
+              {groups.map((g, gi) => (
+                <div key={gi} style={{ border: `1px solid ${BORDER}`, borderRadius: 10, padding: 10, marginBottom: 10 }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+                    <input style={{ ...s.input, fontWeight: 700, flex: 1 }} value={g.name} onChange={(e) => setGroups(groups.map((x, i) => i === gi ? { ...x, name: e.target.value } : x))} />
+                    <span style={{ fontWeight: 800, minWidth: 70, textAlign: "right" }}>{money(totals.groups[gi]?.total)}</span>
+                    {editable && <button style={{ ...s.btnGhost, color: DANGER, padding: "4px 6px" }} title="Remove group" onClick={() => window.confirm("Remove this group?") && setGroups(groups.filter((_, i) => i !== gi))}>✕</button>}
+                  </div>
+                  {g.lines.map((l, li) => (
+                    <div key={li} style={{ display: "grid", gridTemplateColumns: "62px 1fr 54px 70px 66px 22px", gap: 5, alignItems: "center", fontSize: 12, marginBottom: 4 }}>
+                      <span style={{ ...s.badge(l.type === "labor" ? "#1d4ed8" : l.type === "material" ? GD : MUTED, l.type === "labor" ? "#e8efff" : l.type === "material" ? GSOFT : PANEL), fontSize: 10, textAlign: "center" }}>{l.type}</span>
+                      <input style={{ ...s.input, padding: "6px 8px", fontSize: 12 }} value={l.desc} title={l.code || l.sku || ""} onChange={(e) => setLine(gi, li, { desc: e.target.value })} />
+                      <input style={{ ...s.input, padding: "6px 6px", fontSize: 12 }} type="number" step="any" value={l.qty} title={l.unit || "qty"} onChange={(e) => setLine(gi, li, { qty: e.target.value === "" ? "" : Number(e.target.value) })} />
+                      {l.type === "labor" ? <input style={{ ...s.input, padding: "6px 6px", fontSize: 12 }} type="number" step="any" value={l.hoursEach} title="hours each" onChange={(e) => setLine(gi, li, { hoursEach: Number(e.target.value) })} />
+                        : l.type === "material" ? <input style={{ ...s.input, padding: "6px 6px", fontSize: 12, color: l.est ? WARN : INK }} type="number" step="any" value={l.depot || l.cost || ""} title={l.depot ? "Home Depot price (+markup)" : "our cost (+markup)"} onChange={(e) => setLine(gi, li, l.depot || !l.cost ? { depot: Number(e.target.value), est: false } : { cost: Number(e.target.value) })} />
+                          : <input style={{ ...s.input, padding: "6px 6px", fontSize: 12 }} type="number" step="any" value={l.price} title="price each" onChange={(e) => setLine(gi, li, { price: Number(e.target.value) })} />}
+                      <span style={{ textAlign: "right", fontWeight: 600 }} title={l.type === "labor" ? `${lineHours(l, p.difficulty)} hrs` : l.type === "material" ? `${money(materialUnitPrice(l, tplSettings))} each` : ""}>{money(lineAmount(l, tplSettings, p.difficulty))}</span>
+                      {editable ? <button style={{ ...s.btnGhost, color: FAINT, padding: 0 }} onClick={() => delLine(gi, li)}>✕</button> : <span />}
+                    </div>
+                  ))}
+                  {editable && <div style={{ display: "flex", gap: 6, marginTop: 6 }}>{["labor", "material", "other"].map((t) => <button key={t} style={{ ...s.btnGhost, fontSize: 11, padding: "3px 8px" }} onClick={() => addLine(gi, t)}>+ {t}</button>)}</div>}
+                </div>
+              ))}
+              {editable && <button style={{ ...s.btnSecondary, fontSize: 12 }} onClick={() => setGroups([...groups, { name: "New group", lines: [] }])}>+ Add group</button>}
+              <div style={{ fontSize: 11, color: FAINT, marginTop: 8, lineHeight: 1.5 }}>Labor: qty × hours each × difficulty × rate. Material: Home Depot price +{tplSettings.depotMarkup}%, or our cost +{tplSettings.costMarkup}%. Orange prices are the estimator's guesses; check them.</div>
+              <Row>
+                <Field label="Discount label" half><In value={p.discount?.label} onChange={(v) => save({ discount: { ...(p.discount || {}), label: v } })} placeholder="e.g. Repeat customer discount" /></Field>
+                <Field label="Discount $" half><In type="number" value={p.discount?.amount} onChange={(v) => save({ discount: { ...(p.discount || {}), amount: Number(v) || 0 } })} /></Field>
+              </Row>
+            </Section>
+
+            <Section title="Proposal text">
+              <Field label="Overview (one paragraph per line)"><ListArea value={p.overview} onChange={(v) => save({ overview: v })} rows={4} /></Field>
+              <Field label="What's included (one per line)"><ListArea value={p.scope} onChange={(v) => save({ scope: v })} rows={6} /></Field>
+              <Field label="Notes and allowances (one per line)"><ListArea value={p.notes} onChange={(v) => save({ notes: v })} rows={2} /></Field>
+              <Field label="Not included (one per line)"><ListArea value={p.exclusions} onChange={(v) => save({ exclusions: v })} rows={3} /></Field>
+            </Section>
+          </fieldset>
+        </div>
+        <div style={{ flex: "1 1 420px", minWidth: 0, position: "sticky", top: 12 }}><DocPreview html={html} /></div>
+      </div>
+
+      {confirmSend && (
+        <Modal title="Send to the customer?" onClose={() => setConfirmSend(false)} width={460}>
+          <p style={{ fontSize: 14, lineHeight: 1.6 }}><b>{c.company || c.name}</b> ({c.email || "no email"}) gets the proposal for <b>{money(totals.total)}</b> with a link to accept and sign online. After sending it's locked.</p>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
+            <button style={s.btnSecondary} onClick={() => setConfirmSend(false)}>Cancel</button>
+            <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "10px 20px" }} disabled={!!busy}
+              onClick={async () => { const r = await act(p.status === "review" ? "approve" : "send", {}, `Sent to ${c.email}.`); if (!r.error) setConfirmSend(false) }}>{busy ? "Sending…" : "Send"}</button>
+          </div>
+        </Modal>
+      )}
+      {returnNote !== null && (
+        <Modal title="Send back for changes" onClose={() => setReturnNote(null)} width={460}>
+          <textarea style={{ ...s.textarea, minHeight: 100 }} value={returnNote} onChange={(e) => setReturnNote(e.target.value)} placeholder="What needs to change?" />
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 12 }}>
+            <button style={s.btnSecondary} onClick={() => setReturnNote(null)}>Cancel</button>
+            <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "10px 20px" }} onClick={async () => { await act("return", { note: returnNote }, "Sent back."); setReturnNote(null) }}>Send back</button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+// ─── Settings: rates, terms, API key, labor units ────────────────────────────
+function Settings({ user }) {
+  const [row, setRow] = useState(null); const [units, setUnits] = useState([]); const [st, setSt] = useState(null)
+  const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [key, setKey] = useState(""); const [q, setQ] = useState("")
+  const sup = user.is_super
+  const load = async () => {
+    const [{ data: r }, { data: u }] = await Promise.all([supabase.from("proposal_settings").select("*").eq("id", 1).single(), supabase.from("labor_units").select("*").order("category").order("code")])
+    setRow(r); setUnits(u || [])
+  }
+  useEffect(() => { load(); callProposals({ action: "status" }).then(setSt) }, [])
+  const saveRow = async () => {
+    const { error } = await supabase.from("proposal_settings").update({ labor_rate: Number(row.labor_rate), depot_markup: Number(row.depot_markup), cost_markup: Number(row.cost_markup), valid_days: Number(row.valid_days), payment_terms: row.payment_terms, warranty: row.warranty, ai_model: row.ai_model, users: row.users, updated_at: new Date().toISOString() }).eq("id", 1)
+    if (error) setErr(error.message); else setMsg("Settings saved. New proposals use them; sent proposals keep the rates they were sent with.")
+  }
+  const saveUnit = async (u) => {
+    const { error } = await supabase.from("labor_units").update({ hours: Number(u.hours), description: u.description, unit: u.unit, category: u.category, active: u.active, source: u.source === "starter" ? "company" : u.source, updated_at: new Date().toISOString() }).eq("id", u.id)
+    if (error) setErr(error.message)
+  }
+  const importCsv = async (file) => {
+    const text = await file.text()
+    const rows = text.split(/\r?\n/).map((l) => l.match(/("([^"]|"")*"|[^,]*)(,|$)/g)?.map((c) => c.replace(/,$/, "").replace(/^"|"$/g, "").replace(/""/g, '"').trim()) || []).filter((r) => r.length >= 5 && r[0])
+    const hdr = rows[0].map((h) => h.toLowerCase())
+    const body = /code/.test(hdr[0]) ? rows.slice(1) : rows
+    const recs = body.map((r) => ({ code: r[0].toUpperCase(), category: r[1] || "General", description: r[2], unit: r[3] || "ea", hours: Number(r[4]), source: "imported", active: true })).filter((r) => r.description && r.hours >= 0 && !isNaN(r.hours))
+    if (!recs.length) return setErr("No rows found. Columns: code, category, description, unit, hours.")
+    const { error } = await supabase.from("labor_units").upsert(recs, { onConflict: "code" })
+    if (error) setErr(error.message); else { setMsg(`Imported ${recs.length} labor units.`); load() }
+  }
+  const exportCsv = () => {
+    const csv = ["code,category,description,unit,hours,source", ...units.map((u) => [u.code, u.category, u.description, u.unit, u.hours, u.source].map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))].join("\n")
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "empire-labor-units.csv"; a.click()
+  }
+  const addUnit = async () => {
+    const code = window.prompt("Code for the new labor unit (e.g. LTG-PENDANT):"); if (!code) return
+    const { error } = await supabase.from("labor_units").insert({ code: code.trim().toUpperCase(), category: "General", description: "New labor unit", unit: "ea", hours: 1 })
+    if (error) setErr(error.message); else load()
+  }
+  if (!row) return <div style={{ color: MUTED, padding: 20 }}>Loading…</div>
+  const set = (k) => (v) => setRow({ ...row, [k]: v })
+  const shown = units.filter((u) => !q || `${u.code} ${u.category} ${u.description}`.toLowerCase().includes(q.toLowerCase()))
+  return (
+    <div style={{ maxWidth: 900 }}>
+      <button style={{ ...s.btnGhost, marginBottom: 8 }} onClick={() => go("proposals")}><span style={{ display: "inline-flex", gap: 4, alignItems: "center" }}><Icon name="back" size={15} /> All proposals</span></button>
+      {err && <div style={s.alert("error")}>{err}</div>}
+      {msg && <div style={s.alert("success")}>{msg}</div>}
+      <fieldset disabled={!sup} style={{ border: 0, padding: 0, margin: 0 }}>
+        <Section title="Pricing and terms" right={!sup && <span style={{ fontSize: 11, color: MUTED }}>Only Jacob can change these</span>}>
+          <Row>
+            <Field label="Labor rate ($/hr)" third><In type="number" value={row.labor_rate} onChange={set("labor_rate")} /></Field>
+            <Field label="Home Depot markup %" third><In type="number" value={row.depot_markup} onChange={set("depot_markup")} /></Field>
+            <Field label="Cost markup % (no HD price)" third><In type="number" value={row.cost_markup} onChange={set("cost_markup")} /></Field>
+            <Field label="Valid for (days)" third><In type="number" value={row.valid_days} onChange={set("valid_days")} /></Field>
+          </Row>
+          <Field label="Payment terms"><textarea style={s.textarea} value={row.payment_terms} onChange={(e) => set("payment_terms")(e.target.value)} /></Field>
+          <Field label="Warranty"><textarea style={s.textarea} value={row.warranty} onChange={(e) => set("warranty")(e.target.value)} /></Field>
+          <Row>
+            <Field label="People who can use Proposals (emails, comma separated)" half><In value={(row.users || []).join(", ")} onChange={(v) => set("users")(v.split(",").map((x) => x.trim()).filter(Boolean))} /></Field>
+            <Field label="AI model" half><select style={s.input} value={row.ai_model} onChange={(e) => set("ai_model")(e.target.value)}><option value="claude-opus-5-5">Claude Opus 5.5 (best)</option><option value="claude-sonnet-5-5">Claude Sonnet 5.5 (about half the cost)</option></select></Field>
+          </Row>
+          {sup && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 18px" }} onClick={saveRow}>Save settings</button>}
+        </Section>
+      </fieldset>
+
+      {sup && (
+        <Section title="AI estimator (Anthropic API key)" right={st && <span style={s.badge(st.has_ai_key ? GD : WARN, st.has_ai_key ? GSOFT : WSOFT)}>{st.has_ai_key ? "Connected" : "Not connected"}</span>}>
+          <ol style={{ fontSize: 13, lineHeight: 1.65, paddingLeft: 18, color: INK }}>
+            <li>Go to <a href="https://console.anthropic.com" target="_blank" rel="noreferrer">console.anthropic.com</a> and sign up with admin@empireelectricnv.com.</li>
+            <li>Billing → add a card and buy credits ($25 is plenty to start). Set a monthly spend limit under Limits.</li>
+            <li>API keys → Create key → name it "Empire Hub" → copy it and paste it below.</li>
+          </ol>
+          <Row>
+            <Field label="API key"><In type="password" value={key} onChange={setKey} placeholder={st?.has_ai_key ? "Saved (paste to replace)" : "sk-ant-…"} /></Field>
+          </Row>
+          <button style={s.btnSecondary} disabled={!key} onClick={async () => { const r = await callProposals({ action: "save_ai_key", key }); if (r.error) setErr(r.error); else { setKey(""); setMsg("API key saved."); callProposals({ action: "status" }).then(setSt) } }}>Save key</button>
+        </Section>
+      )}
+
+      <Section title={`Labor units (${units.length})`} right={<div style={{ display: "flex", gap: 6 }}>
+        <button style={{ ...s.btnGhost, fontSize: 12 }} onClick={exportCsv}>Export CSV</button>
+        {sup && <label style={{ ...s.btnGhost, fontSize: 12, cursor: "pointer" }}>Import CSV<input type="file" accept=".csv,text/csv" style={{ display: "none" }} onChange={(e) => e.target.files[0] && importCsv(e.target.files[0])} /></label>}
+        {sup && <button style={{ ...s.btnGhost, fontSize: 12 }} onClick={addUnit}>+ Add</button>}
+      </div>}>
+        <div style={{ fontSize: 12, color: MUTED, marginBottom: 10, lineHeight: 1.5 }}>Hours per unit at standard difficulty. Rows marked <b>starter</b> are starting estimates; adjust them to your crew. Import columns: code, category, description, unit, hours (matching codes are updated).</div>
+        <input style={{ ...s.input, marginBottom: 10 }} placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div style={{ maxHeight: 520, overflow: "auto" }}>
+          <table style={s.table}><thead><tr><th style={s.th}>Code</th><th style={s.th}>Description</th><th style={s.th}>Unit</th><th style={s.th}>Hours</th><th style={s.th}></th></tr></thead>
+            <tbody>{shown.map((u) => (
+              <tr key={u.id} style={{ opacity: u.active ? 1 : 0.5 }}>
+                <td style={{ ...s.td, fontSize: 12, fontWeight: 700 }}>{u.code}<div style={{ fontWeight: 400, color: FAINT }}>{u.category}</div></td>
+                <td style={s.td}><input disabled={!sup} style={{ ...s.input, padding: "5px 8px", fontSize: 12 }} value={u.description} onChange={(e) => setUnits(units.map((x) => x.id === u.id ? { ...x, description: e.target.value } : x))} onBlur={() => saveUnit(units.find((x) => x.id === u.id))} /></td>
+                <td style={{ ...s.td, width: 80 }}><input disabled={!sup} style={{ ...s.input, padding: "5px 8px", fontSize: 12 }} value={u.unit} onChange={(e) => setUnits(units.map((x) => x.id === u.id ? { ...x, unit: e.target.value } : x))} onBlur={() => saveUnit(units.find((x) => x.id === u.id))} /></td>
+                <td style={{ ...s.td, width: 80 }}><input disabled={!sup} type="number" step="0.05" style={{ ...s.input, padding: "5px 8px", fontSize: 12 }} value={u.hours} onChange={(e) => setUnits(units.map((x) => x.id === u.id ? { ...x, hours: e.target.value } : x))} onBlur={() => saveUnit(units.find((x) => x.id === u.id))} /></td>
+                <td style={{ ...s.td, width: 90, fontSize: 11 }}>{u.source === "starter" && <span style={s.badge(WARN, WSOFT)}>starter</span>}{sup && <button style={{ ...s.btnGhost, fontSize: 11, padding: "2px 6px" }} onClick={async () => { const nu = { ...u, active: !u.active }; await saveUnit(nu); load() }}>{u.active ? "Hide" : "Use"}</button>}</td>
+              </tr>))}</tbody></table>
+        </div>
+      </Section>
+    </div>
+  )
+}
