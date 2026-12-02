@@ -4,22 +4,51 @@ import { supabase } from "../../supabase.js"
 import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, SURFACE, DANGER } from "../../theme.js"
 import { Icon, Modal, Avatar } from "../../ui.jsx"
 import { go } from "../../router.js"
-import { uploadPhoto, signedUrls, timeAgo } from "../../photos.js"
+import { uploadPhoto, signedUrls, timeAgo, compressImage } from "../../photos.js"
 
 const BUCKET = "message-photos"
 const useWide = () => { const [w, setW] = useState(window.innerWidth); useEffect(() => { const r = () => setW(window.innerWidth); window.addEventListener("resize", r); return () => window.removeEventListener("resize", r) }, []); return w >= 820 }
-const convName = (c) => (c.kind === "channel" ? c.name : c.other_name || "Direct message")
+const convName = (c) => (c.kind === "dm" ? c.other_name || "Direct message" : c.name)
+// Who can rename / change the picture: channels = admins or whoever made it; groups = any member.
+const canEdit = (c, user) => c.kind === "group" || (c.kind === "channel" && (user.is_admin || c.created_by === user.id))
+
+// Picture for a conversation: its own photo, else # for channels, people for groups, the person for DMs.
+function ConvAvatar({ c, urls, size = 38 }) {
+  const url = c.photo_path && urls[c.photo_path]
+  if (url) return <img src={url} alt="" style={{ width: size, height: size, borderRadius: c.kind === "dm" ? "50%" : Math.round(size * 0.27), objectFit: "cover", flexShrink: 0, border: `1px solid ${BORDER}` }} />
+  if (c.kind === "dm") return <Avatar name={c.other_name} src={c.other_photo} size={size} />
+  return (
+    <div style={{ width: size, height: size, borderRadius: Math.round(size * 0.27), background: INK, color: "#6CC36C", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", fontSize: Math.round(size * 0.45), flexShrink: 0 }}>
+      {c.kind === "channel" ? "#" : <Icon name="users" size={Math.round(size * 0.48)} color="#6CC36C" />}
+    </div>
+  )
+}
+
+// Shrink a picture to 512px, then store it under the conversation's folder (shown cropped to a square).
+async function uploadConvPhoto(convId, file) {
+  const { blob } = await compressImage(file, 512, 0.85)
+  const path = `${convId}/avatar-${Date.now()}.jpg`
+  const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" })
+  if (error) throw error
+  return path
+}
 
 export default function Messages({ user, route }) {
   const wide = useWide()
   const openId = route[1]
-  const [convs, setConvs] = useState([]); const [picker, setPicker] = useState(false); const [newChannel, setNewChannel] = useState(false)
-  const loadConvs = async () => { const { data } = await supabase.rpc("my_conversations"); setConvs(data || []) }
+  const [convs, setConvs] = useState([]); const [picker, setPicker] = useState(false); const [newChannel, setNewChannel] = useState(false); const [newGroup, setNewGroup] = useState(false)
+  const [photoUrls, setPhotoUrls] = useState({})
+  const loadConvs = async () => {
+    const { data } = await supabase.rpc("my_conversations"); setConvs(data || [])
+    const paths = (data || []).map((c) => c.photo_path).filter(Boolean)
+    if (paths.length) setPhotoUrls(await signedUrls(BUCKET, paths))
+  }
   useEffect(() => {
     loadConvs()
     const ch = supabase.channel("inbox-live")
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, loadConvs)
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, loadConvs)
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversation_members" }, loadConvs)
       .subscribe()
     return () => supabase.removeChannel(ch)
   }, [])
@@ -32,23 +61,22 @@ export default function Messages({ user, route }) {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "14px 16px", borderBottom: `1px solid ${BG}` }}>
         <div style={{ fontWeight: 800, color: INK, fontSize: 17 }}>Messages</div>
         <div style={{ display: "flex", gap: 6 }}>
-          {user.is_admin && <button title="New channel" style={{ ...s.btnGhost, padding: 7 }} onClick={() => setNewChannel(true)}><span style={{ fontWeight: 800, fontSize: 15 }}>#</span></button>}
+          {user.is_admin && <button title="New channel (whole crew)" style={{ ...s.btnGhost, padding: 7 }} onClick={() => setNewChannel(true)}><span style={{ fontWeight: 800, fontSize: 15 }}>#</span></button>}
+          <button title="New group" style={{ ...s.btnGhost, padding: 7 }} onClick={() => setNewGroup(true)}><Icon name="users" size={17} /></button>
           <button style={{ ...s.btnPrimary, width: "auto", padding: "7px 14px", fontSize: 13, display: "flex", alignItems: "center", gap: 5 }} onClick={() => setPicker(true)}><Icon name="plus" size={14} color="#fff" /> New</button>
         </div>
       </div>
       <div style={{ overflowY: "auto", flex: 1 }}>
-        {[["channel", "Channels"], ["dm", "Direct messages"]].map(([k, l]) => {
+        {[["channel", "Channels"], ["group", "Groups"], ["dm", "Direct messages"]].map(([k, l]) => {
           const list = convs.filter((c) => c.kind === k)
-          if (!list.length && k === "channel") return null
+          if (!list.length && k !== "dm") return null
           return (
             <div key={k}>
               <div style={{ ...s.label, padding: "12px 16px 4px", marginBottom: 0 }}>{l}</div>
               {!list.length && <div style={{ padding: "4px 16px 12px", fontSize: 13, color: FAINT }}>Tap <strong>New</strong> to message someone.</div>}
               {list.map((c) => (
                 <div key={c.id} onClick={() => go(`messages/${c.id}`)} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 16px", cursor: "pointer", background: c.id === current?.id ? GSOFT : "transparent" }}>
-                  {c.kind === "channel"
-                    ? <div style={{ width: 38, height: 38, borderRadius: 10, background: INK, color: "#6CC36C", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 17, flexShrink: 0 }}>#</div>
-                    : <Avatar name={c.other_name} src={c.other_photo} size={38} />}
+                  <ConvAvatar c={c} urls={photoUrls} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                       <span style={{ fontWeight: c.unread ? 800 : 700, color: INK, fontSize: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{convName(c)}</span>
@@ -69,7 +97,7 @@ export default function Messages({ user, route }) {
   )
 
   const Thread = current
-    ? <Conversation key={current.id} conv={current} user={user} height={height} wide={wide} onRead={loadConvs} />
+    ? <Conversation key={current.id} conv={current} user={user} height={height} wide={wide} onRead={loadConvs} photoUrls={photoUrls} onChanged={loadConvs} />
     : openId ? <div style={{ ...s.card, color: MUTED, textAlign: "center", padding: 40 }}>Loading…</div>
     : <div style={{ ...s.card, color: MUTED, textAlign: "center", padding: 40, height }}>Pick a conversation.</div>
 
@@ -79,12 +107,14 @@ export default function Messages({ user, route }) {
         ? <div style={{ display: "grid", gridTemplateColumns: "320px 1fr", gap: 16 }}>{List}{Thread}</div>
         : openId ? Thread : List}
       {picker && <PeoplePicker user={user} onClose={() => setPicker(false)} onPick={async (p) => { setPicker(false); const { data } = await supabase.rpc("start_dm", { p_other: p.id }); await loadConvs(); if (data) go(`messages/${data}`) }} />}
-      {newChannel && <ChannelModal onClose={() => setNewChannel(false)} onSaved={async (id) => { setNewChannel(false); await loadConvs(); go(`messages/${id}`) }} user={user} />}
+      {newChannel && <ConvModal kind="channel" onClose={() => setNewChannel(false)} onSaved={async (id) => { setNewChannel(false); await loadConvs(); go(`messages/${id}`) }} user={user} />}
+      {newGroup && <ConvModal kind="group" onClose={() => setNewGroup(false)} onSaved={async (id) => { setNewGroup(false); await loadConvs(); go(`messages/${id}`) }} user={user} />}
     </div>
   )
 }
 
-function Conversation({ conv, user, height, wide, onRead }) {
+function Conversation({ conv, user, height, wide, onRead, photoUrls, onChanged }) {
+  const [info, setInfo] = useState(false)
   const [msgs, setMsgs] = useState([]); const [urls, setUrls] = useState({})
   const [body, setBody] = useState(""); const [files, setFiles] = useState([]); const [busy, setBusy] = useState(false); const [err, setErr] = useState("")
   const [viewer, setViewer] = useState(null)
@@ -134,8 +164,14 @@ function Conversation({ conv, user, height, wide, onRead }) {
     <div style={{ ...s.card, padding: 0, marginBottom: 0, display: "flex", flexDirection: "column", height, overflow: "hidden" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", borderBottom: `1px solid ${BG}` }}>
         {!wide && <button style={{ ...s.btnGhost, padding: 6 }} onClick={() => go("messages")}><Icon name="back" size={18} /></button>}
-        {conv.kind === "channel" ? <div style={{ width: 34, height: 34, borderRadius: 9, background: INK, color: "#6CC36C", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center" }}>#</div> : <Avatar name={conv.other_name} src={conv.other_photo} size={34} />}
-        <div style={{ minWidth: 0 }}><div style={{ fontWeight: 800, color: INK }}>{convName(conv)}</div><div style={{ fontSize: 12, color: MUTED }}>{conv.kind === "channel" ? conv.topic || "Everyone can see this channel" : "Private: only the two of you"}</div></div>
+        <div onClick={() => conv.kind !== "dm" && setInfo(true)} style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1, cursor: conv.kind !== "dm" ? "pointer" : "default" }}>
+          <ConvAvatar c={conv} urls={photoUrls} size={34} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 800, color: INK, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{convName(conv)}</div>
+            <div style={{ fontSize: 12, color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{conv.kind === "channel" ? conv.topic || "Everyone can see this channel" : conv.kind === "group" ? `${conv.members || 0} people${conv.topic ? " · " + conv.topic : ""} · private` : "Private: only the two of you"}</div>
+          </div>
+        </div>
+        {conv.kind !== "dm" && <button title={canEdit(conv, user) ? "Edit name, picture, people" : "Details"} style={{ ...s.btnGhost, padding: 7 }} onClick={() => setInfo(true)}><Icon name={canEdit(conv, user) ? "edit" : "users"} size={16} /></button>}
       </div>
 
       <div ref={box} style={{ flex: 1, overflowY: "auto", padding: "12px 14px", background: "#FAFAF8" }}>
@@ -152,12 +188,13 @@ function Conversation({ conv, user, height, wide, onRead }) {
         <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
           <label title="Add photo" style={{ ...s.btnSecondary, padding: "10px 11px", cursor: "pointer", display: "flex" }}><Icon name="camera" size={17} /><input type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { setFiles((x) => [...x, ...Array.from(e.target.files)].slice(0, 6)); e.target.value = "" }} /></label>
           <textarea rows={1} value={body} onChange={(e) => setBody(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && wide) { e.preventDefault(); send() } }}
-            placeholder={conv.kind === "channel" ? `Message #${conv.name}` : `Message ${conv.other_name?.split(" ")[0] || ""}`}
+            placeholder={conv.kind === "channel" ? `Message #${conv.name}` : conv.kind === "group" ? `Message ${conv.name}` : `Message ${conv.other_name?.split(" ")[0] || ""}`}
             style={{ ...s.textarea, minHeight: 42, maxHeight: 120, resize: "none", padding: "10px 12px" }} />
           <button style={{ ...s.btnPrimary, width: "auto", padding: "0 16px", height: 42 }} onClick={send} disabled={busy || (!body.trim() && !files.length)}>{busy ? "…" : "Send"}</button>
         </div>
       </div>
       {viewer && <Viewer m={viewer.m} i={viewer.i} urls={urls} onClose={() => setViewer(null)} />}
+      {info && <ConvModal kind={conv.kind} conv={conv} user={user} photoUrls={photoUrls} onClose={() => setInfo(false)} onSaved={() => { setInfo(false); onChanged?.() }} />}
     </div>
   )
 }
@@ -208,22 +245,117 @@ function PeoplePicker({ user, onClose, onPick }) {
   )
 }
 
-function ChannelModal({ user, onClose, onSaved }) {
-  const [name, setName] = useState(""); const [topic, setTopic] = useState(""); const [err, setErr] = useState("")
+// Create or edit a channel or group: name, what it's for, picture, and (groups) who's in it.
+function ConvModal({ kind, conv, user, photoUrls = {}, onClose, onSaved }) {
+  const isNew = !conv
+  const editable = isNew || canEdit(conv, user)
+  const [name, setName] = useState(conv?.name || ""); const [topic, setTopic] = useState(conv?.topic || "")
+  const [photo, setPhoto] = useState(null); const [clearPhoto, setClearPhoto] = useState(false)
+  const [crew, setCrew] = useState([]); const [members, setMembers] = useState([]); const [pick, setPick] = useState(new Set()); const [q, setQ] = useState("")
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState("")
+  const preview = useMemo(() => (photo ? URL.createObjectURL(photo) : ""), [photo])
+  useEffect(() => () => preview && URL.revokeObjectURL(preview), [preview])
+  const loadMembers = async () => { if (conv && kind === "group") { const { data } = await supabase.rpc("conversation_people", { p_conv: conv.id }); setMembers(data || []) } }
+  useEffect(() => { if (kind === "group") supabase.rpc("crew_directory").then(({ data }) => setCrew(data || [])); loadMembers() }, [])
+  const isOwner = conv && (conv.created_by === user.id || user.is_super)
+  const inGroup = new Set(members.map((m) => m.id))
+  const choices = crew.filter((p) => p.id !== user.id && !inGroup.has(p.id) && p.name.toLowerCase().includes(q.toLowerCase()))
+  const toggle = (id) => setPick((x) => { const n = new Set(x); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const currentUrl = conv?.photo_path && !clearPhoto ? photoUrls[conv.photo_path] : ""
+
   const save = async () => {
     const n = name.trim().replace(/^#/, "")
-    if (!n) return setErr("Name the channel.")
-    const { data, error } = await supabase.from("conversations").insert({ kind: "channel", name: n, topic: topic.trim(), created_by: user.id }).select("id").single()
-    if (error) return setErr("Couldn't create it. Try again.")
-    onSaved(data.id)
+    if (!n) return setErr(`Name the ${kind}.`)
+    if (isNew && kind === "group" && !pick.size) return setErr("Pick at least one person.")
+    setBusy(true); setErr("")
+    try {
+      let id = conv?.id
+      if (isNew && kind === "group") {
+        const { data, error } = await supabase.rpc("create_group", { p_name: n, p_members: [...pick], p_topic: topic.trim() })
+        if (error) throw error; id = data
+      } else if (isNew) {
+        const { data, error } = await supabase.from("conversations").insert({ kind: "channel", name: n, topic: topic.trim(), created_by: user.id }).select("id").single()
+        if (error) throw error; id = data.id
+      }
+      const p_photo = photo ? await uploadConvPhoto(id, photo) : clearPhoto ? "" : null
+      if (!isNew || p_photo) {
+        const { error } = await supabase.rpc("update_conversation", { p_conv: id, p_name: n, p_topic: topic.trim(), p_photo })
+        if (error) throw error
+      }
+      if (!isNew && pick.size) { const { error } = await supabase.rpc("add_group_members", { p_conv: id, p_members: [...pick] }); if (error) throw error }
+      onSaved(id)
+    } catch (e) { setErr(e?.message && !/fetch/i.test(e.message) ? e.message : "Couldn't save. Try again.") }
+    setBusy(false)
   }
+  const remove = async (m) => {
+    const self = m.id === user.id
+    if (!window.confirm(self ? `Leave "${conv.name}"? You won't see its messages anymore.` : `Remove ${m.name} from "${conv.name}"?`)) return
+    const { error } = await supabase.rpc("remove_group_member", { p_conv: conv.id, p_member: m.id })
+    if (error) return setErr(error.message)
+    if (self) { onSaved(); go("messages") } else loadMembers()
+  }
+  const destroy = async () => {
+    if (!window.confirm(`Delete "${conv.name}" and all its messages for everyone? This can't be undone.`)) return
+    const { error } = kind === "group" ? await supabase.rpc("delete_group", { p_conv: conv.id }) : await supabase.from("conversations").delete().eq("id", conv.id)
+    if (error) return setErr("Couldn't delete it.")
+    onSaved(); go("messages")
+  }
+
+  const title = isNew ? (kind === "group" ? "New group" : "New channel") : editable ? `Edit ${kind}` : conv.name
   return (
-    <Modal title="New channel" onClose={onClose} width={440}>
+    <Modal title={title} onClose={onClose} width={460}>
       {err && <div style={s.alert("error")}>{err}</div>}
-      <div style={{ fontSize: 13, color: MUTED, marginBottom: 12 }}>Channels are visible to the whole crew. Good for a big job, the office, or tool talk.</div>
-      <div style={s.field}><label style={s.label}>Name</label><input style={s.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Greg St TI" /></div>
-      <div style={s.field}><label style={s.label}>What it's for (optional)</label><input style={s.input} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. Questions and updates for the Greg St job" /></div>
-      <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button style={s.btnSecondary} onClick={onClose}>Cancel</button><button style={{ ...s.btnPrimary, width: "auto", padding: "10px 22px" }} onClick={save}>Create</button></div>
+      {isNew && <div style={{ fontSize: 13, color: MUTED, marginBottom: 12 }}>{kind === "group" ? "A private chat for the people you pick. Only they can see it." : "Channels are visible to the whole crew. Good for a big job, the office, or tool talk."}</div>}
+      {editable && <>
+        <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 14 }}>
+          {preview || currentUrl
+            ? <img src={preview || currentUrl} alt="" style={{ width: 64, height: 64, borderRadius: 17, objectFit: "cover", border: `1px solid ${BORDER}` }} />
+            : <ConvAvatar c={{ kind }} urls={{}} size={64} />}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <label style={{ ...s.btnSecondary, cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}><Icon name="camera" size={15} /> {preview || currentUrl ? "Change picture" : "Add picture"}
+              <input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => { if (e.target.files[0]) { setPhoto(e.target.files[0]); setClearPhoto(false) } e.target.value = "" }} /></label>
+            {(preview || currentUrl) && <button style={{ ...s.btnGhost, fontSize: 13 }} onClick={() => { setPhoto(null); setClearPhoto(true) }}>Remove</button>}
+          </div>
+        </div>
+        <div style={s.field}><label style={s.label}>Name</label><input style={s.input} value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "group" ? "e.g. Office crew" : "e.g. Greg St TI"} maxLength={60} /></div>
+        <div style={s.field}><label style={s.label}>What it's for (optional)</label><input style={s.input} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. Questions and updates for the Greg St job" maxLength={200} /></div>
+      </>}
+
+      {kind === "group" && !isNew && (
+        <div style={{ marginBottom: 14 }}>
+          <label style={s.label}>In this group ({members.length})</label>
+          {members.map((m) => (
+            <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 0", borderBottom: `1px solid ${BG}` }}>
+              <Avatar name={m.name} src={m.photo_url} size={30} />
+              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 700, color: INK, fontSize: 14 }}>{m.name}{m.id === conv.created_by ? <span style={{ fontSize: 11, color: GD, fontWeight: 700 }}> · made the group</span> : ""}</div><div style={{ fontSize: 12, color: MUTED }}>{m.role}</div></div>
+              {(m.id === user.id || isOwner) && <button style={{ ...s.btnGhost, fontSize: 12, color: DANGER }} onClick={() => remove(m)}>{m.id === user.id ? "Leave" : "Remove"}</button>}
+            </div>
+          ))}
+        </div>
+      )}
+      {kind === "group" && editable && (
+        <div style={{ marginBottom: 14 }}>
+          <label style={s.label}>{isNew ? "Who's in it" : "Add people"}{pick.size ? ` · ${pick.size} picked` : ""}</label>
+          <input style={{ ...s.input, marginBottom: 6 }} placeholder="Search the crew…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div style={{ maxHeight: 220, overflowY: "auto", border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+            {choices.map((p) => (
+              <label key={p.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", cursor: "pointer", borderBottom: `1px solid ${BG}`, background: pick.has(p.id) ? GSOFT : "transparent" }}>
+                <input type="checkbox" checked={pick.has(p.id)} onChange={() => toggle(p.id)} style={{ accentColor: G, width: 17, height: 17 }} />
+                <Avatar name={p.name} src={p.photo_url} size={28} /><div><div style={{ fontWeight: 700, color: INK, fontSize: 14 }}>{p.name}</div><div style={{ fontSize: 12, color: MUTED }}>{p.role}</div></div>
+              </label>
+            ))}
+            {!choices.length && <div style={{ color: FAINT, fontSize: 13, padding: 10 }}>{q ? "Nobody matches." : "Everyone's already in."}</div>}
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 10, justifyContent: "space-between", alignItems: "center", flexWrap: "wrap" }}>
+        <div>{!isNew && ((kind === "group" && isOwner) || (kind === "channel" && user.is_super)) && <button style={{ ...s.btnGhost, color: DANGER, fontSize: 13 }} onClick={destroy}>Delete {kind}</button>}</div>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button style={s.btnSecondary} onClick={onClose}>{editable ? "Cancel" : "Close"}</button>
+          {editable && <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 22px" }} onClick={save} disabled={busy}>{busy ? "Saving…" : isNew ? "Create" : "Save"}</button>}
+        </div>
+      </div>
     </Modal>
   )
 }

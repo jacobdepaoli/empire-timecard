@@ -110,7 +110,7 @@ async function gmailToken(account: Account = "main") {
 }
 const encodeHeader = (s: string) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(new TextEncoder().encode(s))}?=`
 const wrap76 = (s: string) => s.replace(/.{1,76}/g, "$&\r\n").trimEnd()
-async function sendMail(o: { to: string[]; cc?: string[]; subject: string; html: string; text: string; attachments?: { filename: string; content: Uint8Array }[]; account?: Account; threadId?: string; inReplyTo?: string }) {
+async function sendMail(o: { to: string[]; cc?: string[]; subject: string; html: string; text: string; attachments?: { filename: string; content: Uint8Array; type?: string }[]; account?: Account; threadId?: string; inReplyTo?: string }) {
   const account = o.account || "main"
   const from = await getSecret(PREFIX[account] + "email"); const token = await gmailToken(account)
   const mixed = "mix_" + randomToken(12), alt = "alt_" + randomToken(12)
@@ -120,7 +120,7 @@ async function sendMail(o: { to: string[]; cc?: string[]; subject: string; html:
     `--${mixed}`, `Content-Type: multipart/alternative; boundary="${alt}"`, "",
     `--${alt}`, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", enc(o.text), "",
     `--${alt}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", enc(o.html), "", `--${alt}--`]
-  for (const a of o.attachments || []) L.push(`--${mixed}`, `Content-Type: application/pdf; name="${a.filename}"`, `Content-Disposition: attachment; filename="${a.filename}"`, "Content-Transfer-Encoding: base64", "", wrap76(b64(a.content)), "")
+  for (const a of o.attachments || []) L.push(`--${mixed}`, `Content-Type: ${a.type || "application/pdf"}; name="${encodeHeader(a.filename)}"`, `Content-Disposition: attachment; filename="${encodeHeader(a.filename)}"`, "Content-Transfer-Encoding: base64", "", wrap76(b64(a.content)), "")
   L.push(`--${mixed}--`, "")
   const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw: b64url(new TextEncoder().encode(L.join("\r\n"))), ...(o.threadId ? { threadId: o.threadId } : {}) }) })
   if (!r.ok) { console.error("gmail", r.status, await r.text()); throw new Error("Gmail refused the message.") }
@@ -465,9 +465,10 @@ async function publicGet(token: string) {
   if (p.status === "sent") { await db.from("proposals").update({ status: "viewed", viewed_at: new Date().toISOString() }).eq("id", p.id); p.status = "viewed" }
   let html: string, pdfUrl = ""
   if (p.status === "accepted") {
-    const sig = await download(p.signature_path)
-    html = renderProposalHTML(templateInput(p, s, { signed: signedBlock(p, "data:image/png;base64," + b64(sig)) }), proposalAssets(SITE, sigs))
-    pdfUrl = (await db.storage.from("proposals").createSignedUrl(p.signed_pdf_path, 60 * 60 * 24 * 7, { download: fileName(p, true) })).data?.signedUrl || ""
+    // Accepted by email (Confirm acceptance) has no drawn signature or signed PDF.
+    const sig = p.signature_path ? await download(p.signature_path) : null
+    html = renderProposalHTML(templateInput(p, s, sig ? { signed: signedBlock(p, "data:image/png;base64," + b64(sig)) } : {}), proposalAssets(SITE, sigs))
+    if (p.signed_pdf_path) pdfUrl = (await db.storage.from("proposals").createSignedUrl(p.signed_pdf_path, 60 * 60 * 24 * 7, { download: fileName(p, true) })).data?.signedUrl || ""
   } else html = renderProposalHTML(templateInput(p, s), proposalAssets(SITE, sigs))
   return json({ status: p.status, title: p.title, number: p.number, total: p.total, customerName: p.customer?.contact_name || p.customer?.name || "", html, pdfUrl, validUntil: p.valid_until, expired: !!expired(p), jobNumber: p.job_number })
 }
@@ -503,7 +504,7 @@ async function publicAccept(req: Request, b: any) {
   const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || null
   try {
     // Lock the row first so a double click can't create two jobs.
-    const { data: locked } = await db.from("proposals").update({ status: "accepted", accepted_at: acceptedAt, accepted_name: name, accepted_ip: ip, accepted_ua: (req.headers.get("user-agent") || "").slice(0, 300) })
+    const { data: locked } = await db.from("proposals").update({ status: "accepted", accepted_at: acceptedAt, accepted_name: name, accepted_ip: ip, accepted_ua: (req.headers.get("user-agent") || "").slice(0, 300), reply_flag: null })
       .eq("id", p.id).in("status", ["sent", "viewed"]).select("id")
     if (!locked?.length) return json({ error: "This proposal is already accepted." }, 400)
     const c = p.customer || {}
@@ -538,6 +539,39 @@ async function publicDecline(b: any) {
   return json({ ok: true })
 }
 
+
+// ─── Customers tab: email our W-9 / COI (or a customer's documents) as attachments ───
+const DOC_LABEL: Record<string, string> = { w9: "W-9", coi: "Certificate of insurance", tax_exempt: "Tax-exempt certificate", contract: "Contract", credit_app: "Credit application", lien_waiver: "Lien waiver", other: "Document" }
+const MIME: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", webp: "image/webp", doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }
+async function sendDocs(me: any, b: any) {
+  if (!me.is_admin) return json({ error: "Only admins can send documents." }, 403)
+  const to = [...new Set((Array.isArray(b.to) ? b.to : []).map((x: unknown) => String(x).trim().toLowerCase()))].filter((x) => EMAIL_RE.test(x as string)) as string[]
+  if (!to.length || to.length > 5) return json({ error: "Enter one to five email addresses." }, 400)
+  const ids = (Array.isArray(b.doc_ids) ? b.doc_ids : []).map(String).slice(0, 10)
+  const { data: docs } = await db.from("customer_docs").select("*").in("id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"])
+  if (!docs?.length) return json({ error: "Pick at least one document." }, 400)
+  const attachments: { filename: string; content: Uint8Array; type: string }[] = []
+  let total = 0
+  for (const d of docs) {
+    const { data, error } = await db.storage.from("customer-docs").download(d.file_path)
+    if (error || !data) return json({ error: `Couldn't load ${d.title || "a document"}.` }, 500)
+    const bytes = new Uint8Array(await data.arrayBuffer()); total += bytes.length
+    const ext = (String(d.file_name || d.file_path).split(".").pop() || "pdf").toLowerCase()
+    const base = (d.customer_id ? "" : "Empire Electric ") + (d.title || DOC_LABEL[d.kind] || "Document")
+    attachments.push({ filename: `${base.replace(/[\\/:*?"<>|]/g, "").slice(0, 90)}.${ext}`, content: bytes, type: MIME[ext] || "application/octet-stream" })
+  }
+  if (total > 18 * 1024 * 1024) return json({ error: "Those files are too big for one email (18 MB max). Send fewer at a time." }, 400)
+  const names = docs.map((d: any) => d.title || DOC_LABEL[d.kind]).join(", ")
+  const note = String(b.note || "").trim().slice(0, 3000)
+  const first = me.name.split(" ")[0]
+  try {
+    await sendMail({ to, subject: `Empire Electric: ${names}`.slice(0, 150), attachments,
+      text: `${note ? note + "\n\n" : "Hello,\n\nAttached: " + names + ".\n\n"}Thank you,\n${me.name}\nEmpire Electric & Integrated Technologies`,
+      html: emailHtml("Documents from Empire Electric", (note ? note.split(/\n+/).map((l) => P(esc(l))).join("") : P(`Hello,`) + P(`Attached: <b>${esc(names)}</b>.`)) + P(`Thank you,<br>${esc(me.name)}<br>Empire Electric &amp; Integrated Technologies`)) })
+  } catch (e) { return json({ error: (e as Error).message }, 500) }
+  console.log("send_docs", first, to.join(","), names)
+  return json({ ok: true })
+}
 
 // ─── Inbox bot (info@) ───────────────────────────────────────────────────────
 // Every 5 minutes pg_cron calls { action: "poll_inbox" } with x-cron-key. New mail since info@ was
@@ -817,6 +851,7 @@ Deno.serve(async (req) => {
 
   const me = await caller(req)
   if (!me) return json({ error: "Please sign in again." }, 401)
+  if (b.action === "send_docs") return sendDocs(me, b)
   const s = await loadSettings()
   if (!canPropose(me, s)) return json({ error: "You don't have access to Proposals." }, 403)
 

@@ -62,6 +62,16 @@ export const css = `
   /* clickable cards lift slightly */
   .lift { transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
   .lift:hover { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(16,24,40,.10); border-color: #d6dcd3; }
+  /* home screen icon tiles: raised, lit from above */
+  .tile3d { position: relative; width: 50px; height: 50px; border-radius: 15px; display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(160deg, #3a3933 0%, #1c1b17 55%, #0e0e0c 100%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 -3px 6px rgba(0,0,0,.45), 0 1px 1px rgba(0,0,0,.18), 0 6px 14px -4px rgba(28,27,23,.45), 0 10px 22px -10px rgba(74,160,74,.55);
+    transition: transform .18s ease, box-shadow .18s ease; }
+  .tile3d::before { content: ""; position: absolute; inset: 1px 1px 52% 1px; border-radius: 14px 14px 22px 22px / 14px 14px 10px 10px;
+    background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(255,255,255,0)); pointer-events: none; }
+  .tile3d svg { position: relative; filter: drop-shadow(0 0 6px rgba(108,195,108,.45)) drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
+  .lift:hover .tile3d { transform: translateY(-2px) rotate(-3deg) scale(1.04); box-shadow: inset 0 1px 0 rgba(255,255,255,.2), inset 0 -3px 6px rgba(0,0,0,.45), 0 2px 2px rgba(0,0,0,.18), 0 10px 20px -4px rgba(28,27,23,.5), 0 14px 26px -10px rgba(74,160,74,.7); }
+  .lift:active .tile3d { transform: translateY(1px) scale(.97); }
 
   @keyframes slideIn { from { opacity:0; transform:translateY(10px) scale(.99); } to { opacity:1; transform:translateY(0) scale(1); } }
   @keyframes pulse { 0%,100%{transform:scale(1);opacity:1;} 50%{transform:scale(1.18);opacity:.7;} }

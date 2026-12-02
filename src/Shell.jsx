@@ -135,7 +135,7 @@ export function Home({ user, onLogout }) {
             const b = badges[t.id]
             return (
               <div key={t.id} className="lift" onClick={() => go(t.id)} style={{ ...s.card, marginBottom: 0, cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", gap: 10, minHeight: 132, padding: "clamp(14px,3vw,20px)" }}>
-                <div style={{ width: 46, height: 46, borderRadius: 13, background: INK, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name={t.icon} size={22} color={GLIGHT} /></div>
+                <div className="tile3d"><Icon name={t.icon} size={23} color={GLIGHT} /></div>
                 <div>
                   <div style={{ fontWeight: 800, fontSize: 17, color: INK }}>{t.name}</div>
                   <div style={{ fontSize: 13, color: MUTED, marginTop: 3, lineHeight: 1.4 }}>{t.desc}</div>
@@ -148,6 +148,7 @@ export function Home({ user, onLogout }) {
         </div>
 
         <div style={{ textAlign: "center", fontSize: 11, color: FAINT, marginTop: 32, letterSpacing: "1.5px", textTransform: "uppercase" }}>{BRAND.company} {BRAND.tagline}</div>
+        <div style={{ textAlign: "center", fontSize: 9.5, color: G, marginTop: 4, letterSpacing: "1.2px", fontWeight: 700 }}>Powered By DePaoli</div>
       </div>
     </div>
   )
