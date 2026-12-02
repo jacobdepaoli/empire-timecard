@@ -423,15 +423,89 @@ function Editor({ user, id }) {
 }
 
 // ─── Settings: rates, terms, API key, labor units ────────────────────────────
+const LABOR_PAGE_SIZE = 50
+const LABOR_EXPORT_BATCH = 500
+const LABOR_FIELDS = "id,code,category,description,unit,hours,source,active"
+
+function laborFilter(term) {
+  const escaped = term.replace(/[\\%_]/g, "\\$&")
+  const pattern = JSON.stringify("%" + escaped + "%")
+  return ["code", "category", "description"].map((field) => field + ".ilike." + pattern).join(",")
+}
+
+function parseLaborCsv(text) {
+  const rows = []; let row = []; let field = ""; let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '"') {
+      if (quoted && text[i + 1] === '"') { field += '"'; i++ }
+      else if (quoted || !field) quoted = !quoted
+      else throw new Error("Unexpected quote in CSV.")
+    } else if (!quoted && (c === "," || c === "\n" || c === "\r")) {
+      row.push(field.trim()); field = ""
+      if (c !== ",") {
+        if (row.some(Boolean)) rows.push(row)
+        row = []
+        if (c === "\r" && text[i + 1] === "\n") i++
+      }
+    } else field += c
+  }
+  if (quoted) throw new Error("Unclosed quoted field in CSV.")
+  row.push(field.trim())
+  if (row.some(Boolean)) rows.push(row)
+  if (/^code$/i.test(rows[0]?.[0] || "")) rows.shift()
+  if (!rows.length) throw new Error("No labor units found in the CSV.")
+  const codes = new Set()
+  return rows.map(([rawCode, category, description, unit, rawHours, source], index) => {
+    const code = rawCode?.toUpperCase(), hours = Number(rawHours)
+    if (!code || !description || !rawHours || !Number.isFinite(hours) || hours < 0) throw new Error("Invalid labor unit in data row " + (index + 1) + ".")
+    if (codes.has(code)) throw new Error("Duplicate labor unit code: " + code)
+    codes.add(code)
+    return { code, category: category || "General", description, unit: unit || "ea", hours, source: source || "imported", active: true }
+  })
+}
+
 function Settings({ user }) {
   const [row, setRow] = useState(null); const [units, setUnits] = useState([]); const [st, setSt] = useState(null)
   const [err, setErr] = useState(""); const [msg, setMsg] = useState(""); const [key, setKey] = useState(""); const [q, setQ] = useState("")
+  const [catalog, setCatalog] = useState({ term: "", page: 0 })
+  const [count, setCount] = useState(null); const [loadingUnits, setLoadingUnits] = useState(true)
+  const [version, setVersion] = useState(0); const [transfer, setTransfer] = useState("")
   const sup = user.is_super
-  const load = async () => {
-    const [{ data: r }, { data: u }] = await Promise.all([supabase.from("proposal_settings").select("*").eq("id", 1).single(), supabase.from("labor_units").select("*").order("category").order("code")])
-    setRow(r); setUnits(u || [])
-  }
-  useEffect(() => { load(); callProposals({ action: "status" }).then(setSt) }, [])
+  const refreshUnits = () => setVersion((v) => v + 1)
+  useEffect(() => {
+    supabase.from("proposal_settings").select("*").eq("id", 1).single().then(({ data, error }) => {
+      if (error) setErr(error.message)
+      else setRow(data)
+    })
+    callProposals({ action: "status" }).then(setSt)
+  }, [])
+  useEffect(() => {
+    const timer = setTimeout(() => setCatalog({ term: q.trim(), page: 0 }), 250)
+    return () => clearTimeout(timer)
+  }, [q])
+  const { term, page } = catalog
+  useEffect(() => {
+    let current = true
+    const start = page * LABOR_PAGE_SIZE
+    setLoadingUnits(true)
+    setCount(null)
+    setUnits([])
+    let query = supabase.from("labor_units").select(LABOR_FIELDS, { count: "exact" }).order("category").order("code")
+    if (term) query = query.or(laborFilter(term))
+    query.range(start, start + LABOR_PAGE_SIZE - 1).then(({ data, count: total, error }) => {
+      if (!current) return
+      if (error) setErr(error.message)
+      else {
+        setCount(total)
+        setUnits(data || [])
+        const last = Math.max(0, Math.ceil(total / LABOR_PAGE_SIZE) - 1)
+        if (page > last) setCatalog({ term, page: last })
+      }
+      setLoadingUnits(false)
+    })
+    return () => { current = false }
+  }, [term, page, version])
   const saveRow = async () => {
     const { error } = await supabase.from("proposal_settings").update({ labor_rate: Number(row.labor_rate), depot_markup: Number(row.depot_markup), cost_markup: Number(row.cost_markup), valid_days: Number(row.valid_days), payment_terms: row.payment_terms, warranty: row.warranty, ai_model: row.ai_model, users: row.users, updated_at: new Date().toISOString() }).eq("id", 1)
     if (error) setErr(error.message); else setMsg("Settings saved. New proposals use them; sent proposals keep the rates they were sent with.")
@@ -441,27 +515,55 @@ function Settings({ user }) {
     if (error) setErr(error.message)
   }
   const importCsv = async (file) => {
-    const text = await file.text()
-    const rows = text.split(/\r?\n/).map((l) => l.match(/("([^"]|"")*"|[^,]*)(,|$)/g)?.map((c) => c.replace(/,$/, "").replace(/^"|"$/g, "").replace(/""/g, '"').trim()) || []).filter((r) => r.length >= 5 && r[0])
-    const hdr = rows[0].map((h) => h.toLowerCase())
-    const body = /code/.test(hdr[0]) ? rows.slice(1) : rows
-    const recs = body.map((r) => ({ code: r[0].toUpperCase(), category: r[1] || "General", description: r[2], unit: r[3] || "ea", hours: Number(r[4]), source: "imported", active: true })).filter((r) => r.description && r.hours >= 0 && !isNaN(r.hours))
-    if (!recs.length) return setErr("No rows found. Columns: code, category, description, unit, hours.")
-    const { error } = await supabase.from("labor_units").upsert(recs, { onConflict: "code" })
-    if (error) setErr(error.message); else { setMsg(`Imported ${recs.length} labor units.`); load() }
+    setErr(""); setMsg(""); setTransfer("Importing…")
+    let imported = 0
+    try {
+      const records = parseLaborCsv((await file.text()).replace(/^\uFEFF/, ""))
+      for (let i = 0; i < records.length; i += LABOR_EXPORT_BATCH) {
+        const batch = records.slice(i, i + LABOR_EXPORT_BATCH)
+        const { error } = await supabase.from("labor_units").upsert(batch, { onConflict: "code" })
+        if (error) throw error
+        imported += batch.length
+        setTransfer("Imported " + imported.toLocaleString() + " of " + records.length.toLocaleString() + "…")
+      }
+      setMsg("Imported " + imported.toLocaleString() + " labor units.")
+    } catch (error) {
+      setErr(imported ? "Saved " + imported.toLocaleString() + " rows before the import stopped. Retry the same file to finish. " + error.message : error.message)
+    } finally {
+      setTransfer("")
+      if (imported) refreshUnits()
+    }
   }
-  const exportCsv = () => {
-    const csv = ["code,category,description,unit,hours,source", ...units.map((u) => [u.code, u.category, u.description, u.unit, u.hours, u.source].map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))].join("\n")
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "empire-labor-units.csv"; a.click()
+  const exportCsv = async () => {
+    setErr(""); setTransfer("Exporting…")
+    try {
+      const lines = ["code,category,description,unit,hours,source"]
+      let lastCode = null
+      while (true) {
+        let query = supabase.from("labor_units").select("code,category,description,unit,hours,source").order("code").limit(LABOR_EXPORT_BATCH)
+        if (lastCode !== null) query = query.gt("code", lastCode)
+        const { data, error } = await query
+        if (error) throw error
+        if (!data?.length) break
+        for (const u of data) lines.push([u.code, u.category, u.description, u.unit, u.hours, u.source].map((v) => '"' + String(v ?? "").replace(/"/g, '""') + '"').join(","))
+        lastCode = data[data.length - 1].code
+        if (data.length < LABOR_EXPORT_BATCH) break
+      }
+      const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }))
+      const a = document.createElement("a"); a.href = url; a.download = "empire-labor-units.csv"; a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) { setErr(error.message) }
+    finally { setTransfer("") }
   }
   const addUnit = async () => {
     const code = window.prompt("Code for the new labor unit (e.g. LTG-PENDANT):"); if (!code) return
     const { error } = await supabase.from("labor_units").insert({ code: code.trim().toUpperCase(), category: "General", description: "New labor unit", unit: "ea", hours: 1 })
-    if (error) setErr(error.message); else load()
+    if (error) setErr(error.message); else refreshUnits()
   }
-  if (!row) return <div style={{ color: MUTED, padding: 20 }}>Loading…</div>
+  if (!row) return <div style={{ color: MUTED, padding: 20 }}>{err || "Loading…"}</div>
   const set = (k) => (v) => setRow({ ...row, [k]: v })
-  const shown = units.filter((u) => !q || `${u.code} ${u.category} ${u.description}`.toLowerCase().includes(q.toLowerCase()))
+  const shown = q.trim() === term ? units : []
+  const pages = Math.max(1, Math.ceil(count / LABOR_PAGE_SIZE))
   return (
     <div style={{ maxWidth: 900 }}>
       <button style={{ ...s.btnGhost, marginBottom: 8 }} onClick={() => go("proposals")}><span style={{ display: "inline-flex", gap: 4, alignItems: "center" }}><Icon name="back" size={15} /> All proposals</span></button>
@@ -499,13 +601,18 @@ function Settings({ user }) {
         </Section>
       )}
 
-      <Section title={`Labor units (${units.length})`} right={<div style={{ display: "flex", gap: 6 }}>
-        <button style={{ ...s.btnGhost, fontSize: 12 }} onClick={exportCsv}>Export CSV</button>
-        {sup && <label style={{ ...s.btnGhost, fontSize: 12, cursor: "pointer" }}>Import CSV<input type="file" accept=".csv,text/csv" style={{ display: "none" }} onChange={(e) => e.target.files[0] && importCsv(e.target.files[0])} /></label>}
-        {sup && <button style={{ ...s.btnGhost, fontSize: 12 }} onClick={addUnit}>+ Add</button>}
+      <Section title={`Labor units (${count == null ? "" : count.toLocaleString()})`} right={<div style={{ display: "flex", gap: 6 }}>
+        <button style={{ ...s.btnGhost, fontSize: 12 }} disabled={!!transfer} onClick={exportCsv}>Export CSV</button>
+        {sup && <label style={{ ...s.btnGhost, fontSize: 12, cursor: "pointer" }}>Import CSV<input type="file" accept=".csv,text/csv" style={{ display: "none" }} disabled={!!transfer} onChange={(e) => { const file = e.target.files[0]; e.target.value = ""; if (file) importCsv(file) }} /></label>}
+        {sup && <button style={{ ...s.btnGhost, fontSize: 12 }} disabled={!!transfer} onClick={addUnit}>+ Add</button>}
       </div>}>
         <div style={{ fontSize: 12, color: MUTED, marginBottom: 10, lineHeight: 1.5 }}>Hours per unit at standard difficulty. Rows marked <b>starter</b> are starting estimates; adjust them to your crew. Import columns: code, category, description, unit, hours (matching codes are updated).</div>
         <input style={{ ...s.input, marginBottom: 10 }} placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }} aria-live="polite">
+          <button style={s.btnGhost} disabled={loadingUnits || page === 0 || q.trim() !== term} onClick={() => setCatalog({ term, page: page - 1 })}>Previous</button>
+          <span>{transfer || (loadingUnits || q.trim() !== term ? "Loading labor units…" : count === 0 ? "No matching labor units" : "Page " + (page + 1) + " of " + pages)}</span>
+          <button style={s.btnGhost} disabled={loadingUnits || count == null || page + 1 >= pages || q.trim() !== term} onClick={() => setCatalog({ term, page: page + 1 })}>Next</button>
+        </div>
         <div style={{ maxHeight: 520, overflow: "auto" }}>
           <table style={s.table}><thead><tr><th style={s.th}>Code</th><th style={s.th}>Description</th><th style={s.th}>Unit</th><th style={s.th}>Hours</th><th style={s.th}></th></tr></thead>
             <tbody>{shown.map((u) => (
@@ -514,7 +621,7 @@ function Settings({ user }) {
                 <td style={s.td}><input disabled={!sup} style={{ ...s.input, padding: "5px 8px", fontSize: 12 }} value={u.description} onChange={(e) => setUnits(units.map((x) => x.id === u.id ? { ...x, description: e.target.value } : x))} onBlur={() => saveUnit(units.find((x) => x.id === u.id))} /></td>
                 <td style={{ ...s.td, width: 80 }}><input disabled={!sup} style={{ ...s.input, padding: "5px 8px", fontSize: 12 }} value={u.unit} onChange={(e) => setUnits(units.map((x) => x.id === u.id ? { ...x, unit: e.target.value } : x))} onBlur={() => saveUnit(units.find((x) => x.id === u.id))} /></td>
                 <td style={{ ...s.td, width: 80 }}><input disabled={!sup} type="number" step="0.05" style={{ ...s.input, padding: "5px 8px", fontSize: 12 }} value={u.hours} onChange={(e) => setUnits(units.map((x) => x.id === u.id ? { ...x, hours: e.target.value } : x))} onBlur={() => saveUnit(units.find((x) => x.id === u.id))} /></td>
-                <td style={{ ...s.td, width: 90, fontSize: 11 }}>{u.source === "starter" && <span style={s.badge(WARN, WSOFT)}>starter</span>}{sup && <button style={{ ...s.btnGhost, fontSize: 11, padding: "2px 6px" }} onClick={async () => { const nu = { ...u, active: !u.active }; await saveUnit(nu); load() }}>{u.active ? "Hide" : "Use"}</button>}</td>
+                <td style={{ ...s.td, width: 90, fontSize: 11 }}>{u.source === "starter" && <span style={s.badge(WARN, WSOFT)}>starter</span>}{sup && <button style={{ ...s.btnGhost, fontSize: 11, padding: "2px 6px" }} onClick={async () => { const nu = { ...u, active: !u.active }; await saveUnit(nu); refreshUnits() }}>{u.active ? "Hide" : "Use"}</button>}</td>
               </tr>))}</tbody></table>
         </div>
       </Section>
