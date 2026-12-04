@@ -11,6 +11,8 @@
 //   resend { id } · void { id }
 //   status {}                       { has_ai_key, gmail_connected, is_super }
 //   save_ai_key { key }             Jacob only
+//   upload_pdf { id, filename, data } a proposal PDF built outside the hub (source "upload"); sent as-is, signed on an added page
+//   remove_upload { id }
 // Public (no login):
 //   public_get { token } · public_accept { token, name, signature, consent } · public_decline { token, reason }
 //
@@ -20,6 +22,7 @@ import { createClient } from "npm:@supabase/supabase-js@2"
 // src/tools/inventory/describe.js. After editing either, copy it here and redeploy.
 import { renderProposalHTML, proposalAssets, computeProposal, addDaysISO, longDate, money, PREPARERS } from "./proposalTemplate.js"
 import { describe } from "./describe.js"
+import { PDFDocument } from "npm:pdf-lib@1.17.1"
 
 const SITE = "https://www.empireelectricnv.app"
 const REPLY_TO = "info@empireelectricnv.com"
@@ -153,13 +156,15 @@ async function notifyStaff(to: string, subject: string, lines: string[], id: str
 }
 
 // ─── AI drafting ─────────────────────────────────────────────────────────────
+// 8,000 was too small: on a 2026-12-04 commercial TI the model spent up to 7,100 tokens thinking and the
+// write_proposal call was cut off. 20,000 leaves room for both and stays under the non-streaming limit.
+const AI_MAX_TOKENS = 20000
 const PROPOSAL_TOOL = {
   name: "write_proposal",
   description: "Return the complete proposal. Quantities and descriptions only for labor; the server prices everything.",
   input_schema: {
     type: "object",
     properties: {
-      reply: { type: "string", description: "Short note to the Empire team: what you did or changed, and anything they should check. Plain language, 1-4 sentences." },
       title: { type: "string" }, subtitle: { type: "string" },
       kind: { type: "string", enum: ["residential", "commercial"] },
       difficulty: { type: "number", enum: [1, 1.15, 1.3, 1.5] },
@@ -193,8 +198,10 @@ const PROPOSAL_TOOL = {
       exclusions: { type: "array", items: { type: "string" } },
       assumptions: { type: "array", items: { type: "string" }, description: "Internal: assumptions you made that the team should verify" },
       questions: { type: "array", items: { type: "string" }, description: "Internal: questions to ask the customer before pricing is firm" },
+      // Last on purpose: the note to the team is written after the groups, so it can only describe numbers that exist.
+      reply: { type: "string", description: "Short note to the Empire team: what you did or changed, and anything they should check. Plain language, 1-4 sentences. Don't quote totals; the hub shows them." },
     },
-    required: ["reply", "title", "kind", "difficulty", "overview", "scope", "groups", "exclusions", "assumptions", "questions"],
+    required: ["title", "kind", "difficulty", "overview", "scope", "groups", "exclusions", "assumptions", "questions", "reply"],
   },
 }
 
@@ -204,7 +211,7 @@ function systemPrompt(s: any, units: any[], items: any[]) {
   return `You are the estimator for Empire Electric & Integrated Technologies, a licensed (C-2) electrical and low-voltage contractor in Sparks/Reno, Nevada, serving homeowners and general contractors. You turn job walkthrough notes or customer emails into a proposal.
 
 How pricing works (the server does all math; you only choose items and quantities):
-- Labor: use a labor unit CODE from the list with a quantity. Hours per unit are already set. Convert counts or footage to the listed unit before setting qty (250 ft with a per 100 ft unit is qty 2.5). Only if nothing fits, give hours_each and keep it realistic for one electrician.
+- Labor: use a labor unit CODE from the list with a quantity. Prefer the company short codes (LTG-, DEV-, CKT-, DEMO-, OCC-, PNL-, GEN-) when they fit; they are our own production rates. Hours per unit are already set. Convert counts or footage to the listed unit before setting qty (250 ft with a per 100 ft unit is qty 2.5). Only if nothing fits, give hours_each and keep it realistic for one electrician.
 - Difficulty factor multiplies all labor: 1 = new work/open framing, 1.15 = finished space, 1.3 = old work/occupied/tight access, 1.5 = plaster, attic/crawl, heavy fishing.
 - Materials: prefer an inventory SKU. If nothing fits, describe the item and give est_hd_price (your best current Home Depot unit price). Include wire, boxes, connectors, breakers, fittings in realistic quantities.
 - Other: permits (use a $250 allowance for typical residential permits unless told otherwise), equipment rental, disposal.
@@ -215,6 +222,7 @@ Writing:
 - List real exclusions (drywall finish/paint, fixtures by others, utility fees, unforeseen code corrections, etc.).
 - Put every guess in assumptions and anything that changes price in questions. If the request lacks the information to price a part, price a reasonable allowance and say so in notes and assumptions.
 - When revising, apply the team's instruction exactly and keep everything else unless it conflicts.
+- Keep it compact: one line per real item (no more than about 60 lines in all), short descriptions, and don't think through every line at length. Call write_proposal once with the complete draft.
 
 LABOR UNITS (code | description | unit | hours per unit):
 ${unitList}
@@ -260,7 +268,7 @@ async function runDraft(id: string, me: any, instruction: string, opts: { autoSu
       method: "POST",
       headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({
-        model: s.ai_model || "claude-opus-5-5", max_tokens: 8000,
+        model: s.ai_model || "claude-opus-5-5", max_tokens: AI_MAX_TOKENS,
         system: [{ type: "text", text: systemPrompt(s, units || [], items || []), cache_control: { type: "ephemeral" } }],
         tools: [PROPOSAL_TOOL], tool_choice: { type: "auto" },
         messages: [{ role: "user", content: user + "\n\nReturn the proposal by calling write_proposal with the completed draft." }],
@@ -268,8 +276,11 @@ async function runDraft(id: string, me: any, instruction: string, opts: { autoSu
     })
     const j = await r.json()
     if (!r.ok) throw new Error(j?.error?.message ? `AI error: ${j.error.message}` : `AI error (${r.status}).`)
+    // A reply cut off at the token limit still parses, but with groups missing; that used to save a $0 draft with no error.
+    if (j.stop_reason === "max_tokens") throw new Error(`The estimator ran out of room before finishing (${j.usage?.output_tokens || "?"} tokens). Nothing was changed. Try again, or ask for fewer, larger line items.`)
     const out = (j.content || []).find((c: any) => c.type === "tool_use")?.input
     if (!out) throw new Error("The AI didn't return a proposal. Try again.")
+    if (!Array.isArray(out.groups) || !out.groups.some((g: any) => Array.isArray(g?.lines) && g.lines.length)) throw new Error("The estimator returned no price lines. Nothing was changed. Try again.")
 
     // Resolve codes and SKUs against our own data; the AI never sets our prices.
     const unitMap = new Map((units || []).map((u: any) => [u.code.toUpperCase(), u]))
@@ -311,7 +322,9 @@ async function runDraft(id: string, me: any, instruction: string, opts: { autoSu
 // ─── workflow ────────────────────────────────────────────────────────────────
 function readyProblems(p: any) {
   const m: string[] = []
-  if (!(p.groups || []).length) m.push("add pricing (draft it with AI or add lines)")
+  if (p.upload_path) { if (!(Number(p.total) > 0)) m.push("the proposal total") }
+  else if (!(p.groups || []).length) m.push("add pricing (draft it with AI or add lines)")
+  if (p.source === "upload" && !p.upload_path) m.push("upload the proposal PDF")
   if (!EMAIL_RE.test(p.customer?.email || "")) m.push("customer email")
   if (!p.title) m.push("title")
   return m
@@ -323,8 +336,9 @@ async function sendProposal(p: any, me: any) {
   const sentDate = pacificToday()
   const settings = settingsForTemplate(s)
   const row = { ...p, sent_date: sentDate, valid_until: addDaysISO(sentDate, s.valid_days), settings, token: p.token || randomToken() }
-  const total = computeProposal({ ...templateInput(row, s) }).total
-  const pdf = await renderPdf(renderProposalHTML(templateInput(row, s), proposalAssets(SITE, sigs)))
+  // Uploaded proposals go out exactly as uploaded, at the total typed in the hub.
+  const total = p.upload_path ? Math.round(Number(p.total) || 0) : computeProposal({ ...templateInput(row, s) }).total
+  const pdf = p.upload_path ? await download(p.upload_path) : await renderPdf(renderProposalHTML(templateInput(row, s), proposalAssets(SITE, sigs)))
   const path = `${p.id}/proposal.pdf`
   await upload(path, pdf, "application/pdf")
   const c = row.customer || {}
@@ -356,7 +370,32 @@ async function staffAction(me: any, s: any, b: any) {
   const firstApprover = s.first_approver ? (await db.from("employees").select("id,email,name").eq("id", s.first_approver).maybeSingle()).data : null
 
   switch (b.action) {
+    case "upload_pdf": {
+      // A proposal built outside the hub: store the PDF as-is. Body: { id, filename, data: base64 PDF }.
+      if (!["draft", "review"].includes(p.status)) return json({ error: "Sent proposals can't be changed. Duplicate it instead." }, 400)
+      const raw = String(b.data || "").replace(/^data:[^,]*,/, "")
+      if (!raw) return json({ error: "Pick a PDF to upload." }, 400)
+      if (raw.length > 20_000_000) return json({ error: "That PDF is too large (15 MB max)." }, 400)
+      let bytes: Uint8Array
+      try { bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)) } catch { return json({ error: "Couldn't read that file." }, 400) }
+      if (new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") return json({ error: "That file isn't a PDF." }, 400)
+      let pages = 0
+      try { pages = (await PDFDocument.load(bytes, { ignoreEncryption: true })).getPageCount() } catch { return json({ error: "That PDF couldn't be opened. Re-save it and try again." }, 400) }
+      const path = `${id}/uploaded.pdf`
+      await upload(path, bytes, "application/pdf")
+      const name = String(b.filename || "proposal.pdf").replace(/[\\/:*?"<>|]/g, "").slice(0, 160)
+      const log = [...(p.ai_log || []), { who: me.name, text: `Uploaded ${name} (${pages} page${pages === 1 ? "" : "s"}).`, at: new Date().toISOString(), kind: "note" }]
+      await db.from("proposals").update({ upload_path: path, upload_name: name, ai_log: log, last_error: null }).eq("id", id)
+      return json({ ok: true, pages })
+    }
+    case "remove_upload": {
+      if (!["draft", "review"].includes(p.status)) return json({ error: "Sent proposals can't be changed." }, 400)
+      if (p.upload_path) await db.storage.from("proposals").remove([p.upload_path])
+      await db.from("proposals").update({ upload_path: null, upload_name: null }).eq("id", id)
+      return json({ ok: true })
+    }
     case "ai_draft": {
+      if (p.source === "upload" || p.upload_path) return json({ error: "This proposal is an uploaded PDF. Remove the PDF to draft one with the estimator." }, 400)
       if (!["draft", "review"].includes(p.status)) return json({ error: "Sent proposals can't be changed. Duplicate it instead." }, 400)
       if (p.ai_busy) return json({ error: "The estimator is already working on this one." }, 409)
       await db.from("proposals").update({ ai_busy: true, last_error: null }).eq("id", id)
@@ -472,14 +511,51 @@ async function publicGet(token: string) {
   if (p.status === "void") return json({ error: "This proposal is no longer active. Please contact Empire Electric." }, 410)
   const s = await loadSettings(); const sigs = await signatures()
   if (p.status === "sent") { await db.from("proposals").update({ status: "viewed", viewed_at: new Date().toISOString() }).eq("id", p.id); p.status = "viewed" }
-  let html: string, pdfUrl = ""
-  if (p.status === "accepted") {
+  let html = "", pdfUrl = "", viewUrl = ""
+  const signedUrl = async (path: string, dl?: string) => (await db.storage.from("proposals").createSignedUrl(path, 60 * 60 * 24 * 7, dl ? { download: dl } : undefined)).data?.signedUrl || ""
+  if (p.upload_path) {
+    // Uploaded proposal: the customer reads the PDF itself.
+    viewUrl = await signedUrl(p.status === "accepted" && p.signed_pdf_path ? p.signed_pdf_path : (p.sent_pdf_path || p.upload_path))
+    if (p.status === "accepted" && p.signed_pdf_path) pdfUrl = await signedUrl(p.signed_pdf_path, fileName(p, true))
+  } else if (p.status === "accepted") {
     // Accepted by email (Confirm acceptance) has no drawn signature or signed PDF.
     const sig = p.signature_path ? await download(p.signature_path) : null
     html = renderProposalHTML(templateInput(p, s, sig ? { signed: signedBlock(p, "data:image/png;base64," + b64(sig)) } : {}), proposalAssets(SITE, sigs))
     if (p.signed_pdf_path) pdfUrl = (await db.storage.from("proposals").createSignedUrl(p.signed_pdf_path, 60 * 60 * 24 * 7, { download: fileName(p, true) })).data?.signedUrl || ""
   } else html = renderProposalHTML(templateInput(p, s), proposalAssets(SITE, sigs))
-  return json({ status: p.status, title: p.title, number: p.number, total: p.total, customerName: p.customer?.contact_name || p.customer?.name || "", html, pdfUrl, validUntil: p.valid_until, expired: !!expired(p), jobNumber: p.job_number })
+  return json({ status: p.status, title: p.title, number: p.number, total: p.total, customerName: p.customer?.contact_name || p.customer?.name || "", html, pdfUrl, viewUrl, uploaded: !!p.upload_path, validUntil: p.valid_until, expired: !!expired(p), jobNumber: p.job_number })
+}
+// Uploaded proposals: the customer's signature goes on an added last page, appended to the PDF they read.
+async function withAcceptancePage(original: Uint8Array, page: Uint8Array) {
+  const out = await PDFDocument.load(original, { ignoreEncryption: true })
+  const add = await PDFDocument.load(page)
+  for (const pg of await out.copyPages(add, add.getPageIndices())) out.addPage(pg)
+  return new Uint8Array(await out.save())
+}
+function acceptanceHTML(p: any, sg: any, sigs: Record<string, string>) {
+  const a = proposalAssets(SITE, sigs), c = p.customer || {}
+  const font = a.fonts.map(([w, u]: any) => `@font-face{font-family:Inter;font-weight:${w};src:url(${u}) format('woff2')}`).join("")
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${font}
+@page{size:8.5in 11in;margin:0}html,body{margin:0}body{font-family:Inter,Arial,sans-serif;color:#1c1b17}
+.pg{width:816px;height:1056px;padding:0 56px 40px;box-sizing:border-box;display:flex;flex-direction:column}
+.band{margin:0 -56px 36px;height:72px;flex-shrink:0;background:#1c1b17;border-bottom:5px solid #4AA04A;padding:0 56px;display:flex;justify-content:space-between;align-items:center}
+.band img{height:44px}.band b{color:#fff;font-size:12px;letter-spacing:.18em;font-weight:700}
+.k{font-size:12px;font-weight:700;letter-spacing:.18em;color:#3c8a3c;margin-bottom:6px}h1{font-size:30px;margin:0 0 18px;font-weight:800}
+p{font-size:14px;line-height:1.6;margin:0 0 12px}.sigs{display:grid;grid-template-columns:2fr 1fr;gap:28px 40px;margin-top:34px}
+.sig{height:110px;display:flex;flex-direction:column;justify-content:flex-end}.sig img{max-height:76px;max-width:300px;object-fit:contain;align-self:flex-start}
+.ln{border-top:1.5px solid #1c1b17;margin-top:4px}.cap{font-size:12px;color:#6e6c66;margin-top:6px}.dv{font-size:15px;font-weight:600}
+.audit{margin-top:30px;background:#f6f7f4;border-top:3px solid #4AA04A;padding:12px 18px;font-size:12px;line-height:1.6;color:#34332e}
+.g{flex:1}.foot{flex-shrink:0;border-top:1px solid #dadcd6;padding-top:16px;font-size:12px;color:#6e6c66;display:flex;justify-content:space-between}</style></head><body>
+<section class="pg"><div class="band"><img src="${a.logo}" alt="Empire Electric"><b>ACCEPTANCE</b></div>
+<div class="k">PROPOSAL ${esc(p.number)}</div><h1>Accepted and signed</h1>
+<p>By signing below, ${esc(c.company || c.name || "the customer")} accepts Empire Electric &amp; Integrated Technologies proposal ${esc(p.number)}, <b>${esc(p.title)}</b>, for <b>${money(p.total)}</b>, including the scope, exclusions and terms in the pages above, and authorizes Empire Electric to schedule the work.</p>
+<div class="sigs">
+<div class="sig"><img src="${sg.signature}" alt=""><div class="ln"></div><div class="cap">Customer signature · ${esc(sg.name)}</div></div>
+<div class="sig"><div class="dv">${esc(sg.date)}</div><div class="ln"></div><div class="cap">Date</div></div>
+<div class="sig">${sigs.jacob ? `<img src="${sigs.jacob}" alt="">` : ""}<div class="ln"></div><div class="cap">Empire Electric · ${esc(PREPARERS.jacob.name)}</div></div>
+<div class="sig"><div class="dv">${esc(p.sent_date || "")}</div><div class="ln"></div><div class="cap">Date</div></div></div>
+<div class="audit">Accepted electronically by ${esc(sg.name)}${sg.email ? " (" + esc(sg.email) + ")" : ""} on ${esc(sg.atText)}${sg.ip ? ", IP " + esc(sg.ip) : ""}, through Empire Hub.${sg.jobNumber ? " Job " + esc(sg.jobNumber) + "." : ""}</div>
+<div class="g"></div><div class="foot"><div>Empire Electric &amp; Integrated Technologies<br>19 Glen Carran Circle, Sparks, NV 89431</div><div>info@empireelectricnv.com · ${esc(p.number)}</div></div></section></body></html>`
 }
 function signedBlock(p: any, sig: string) {
   return { signature: sig, name: p.accepted_name, date: new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(p.accepted_at)), atText: pacificStamp(new Date(p.accepted_at)), email: p.customer?.email, ip: p.accepted_ip, jobNumber: p.job_number }
@@ -521,7 +597,9 @@ async function publicAccept(req: Request, b: any) {
     const sigPath = `${p.id}/customer-signature.png`
     await upload(sigPath, sigBytes, "image/png")
     const row = { ...p, accepted_at: acceptedAt, accepted_name: name, accepted_ip: ip, job_number: jobNumber }
-    const pdf = await renderPdf(renderProposalHTML(templateInput(row, s, { signed: signedBlock(row, b.signature) }), proposalAssets(SITE, sigs)))
+    const pdf = p.upload_path
+      ? await withAcceptancePage(await download(p.sent_pdf_path || p.upload_path), await renderPdf(acceptanceHTML(row, signedBlock(row, b.signature), sigs)))
+      : await renderPdf(renderProposalHTML(templateInput(row, s, { signed: signedBlock(row, b.signature) }), proposalAssets(SITE, sigs)))
     const pdfPath = `${p.id}/signed.pdf`
     await upload(pdfPath, pdf, "application/pdf")
     await db.from("proposals").update({ job_id: job?.id || null, job_number: jobNumber, signature_path: sigPath, signed_pdf_path: pdfPath, last_error: jobErr ? "Accepted, but the job couldn't be created: " + jobErr.message : null }).eq("id", p.id)

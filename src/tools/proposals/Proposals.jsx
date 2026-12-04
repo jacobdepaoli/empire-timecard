@@ -42,6 +42,20 @@ function useSigs() {
   return sigs
 }
 
+// An uploaded proposal PDF, read in place. Phones show only the first page inside a frame,
+// so there's always an "Open full PDF" link too.
+export function PdfView({ url, height = 1000 }) {
+  if (!url) return <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40 }}>No PDF yet.</div>
+  return (
+    <div style={{ borderRadius: 12, overflow: "hidden", background: "#d9dcd6" }}>
+      <div style={{ display: "flex", justifyContent: "flex-end", padding: "8px 10px", background: "#1c1b17" }}>
+        <a href={url} target="_blank" rel="noreferrer" style={{ color: "#fff", fontSize: 13, fontWeight: 700, textDecoration: "none" }}>Open full PDF ↗</a>
+      </div>
+      <iframe title="Proposal PDF" src={url} style={{ width: "100%", height: `min(${height}px, 80vh)`, border: 0, display: "block", background: "#fff" }} />
+    </div>
+  )
+}
+
 export function DocPreview({ html, width = 816, pageH = 1056 }) {
   const box = useRef(null); const [w, setW] = useState(600)
   useEffect(() => { const ro = new ResizeObserver(([e]) => setW(e.contentRect.width)); if (box.current) ro.observe(box.current); return () => ro.disconnect() }, [])
@@ -69,8 +83,8 @@ function List({ user }) {
       .then(({ data, error }) => (error ? setErr("Couldn't load proposals.") : setRows(data)))
     callProposals({ action: "status" }).then(setSt)
   }, [])
-  const create = async () => {
-    const { data, error } = await supabase.from("proposals").insert({ source: "walkthrough", prepared_by: prepKey(user) }).select("id").single()
+  const create = async (source = "walkthrough") => {
+    const { data, error } = await supabase.from("proposals").insert({ source, prepared_by: prepKey(user) }).select("id").single()
     if (error) return setErr("Couldn't start a proposal: " + error.message)
     go(`proposals/${data.id}`)
   }
@@ -86,7 +100,8 @@ function List({ user }) {
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <button style={s.btnSecondary} onClick={() => go("proposals/settings")}>Settings</button>
-          <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 16px", fontSize: 13 }} onClick={create}>+ New walkthrough proposal</button>
+          <button style={s.btnSecondary} onClick={() => create("upload")}>Upload a proposal PDF</button>
+          <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "9px 16px", fontSize: 13 }} onClick={() => create()}>+ New walkthrough proposal</button>
         </div>
       </div>
       {st && !st.has_ai_key && <div style={s.alert("warning")}>The AI estimator isn't connected yet. {user.is_super ? "Add the Anthropic API key in Settings." : "Ask Jacob to add the API key."} You can still build proposals by hand.</div>}
@@ -99,7 +114,7 @@ function List({ user }) {
           <table style={s.table}><thead><tr><th style={s.th}>Proposal</th><th style={s.th}>Customer</th><th style={s.th}>Status</th><th style={s.th}>Total</th><th style={s.th}>Updated</th></tr></thead>
             <tbody>{shown.map((r) => (
               <tr key={r.id} onClick={() => go(`proposals/${r.id}`)} style={{ cursor: "pointer" }}>
-                <td style={s.td}><div style={{ fontWeight: 700, color: INK }}>{r.title || "Untitled"}</div><div style={{ fontSize: 12, color: MUTED }}>{r.number}{r.source === "email" ? " · from email" : ""}{r.job_number ? ` · Job ${r.job_number}` : ""}</div></td>
+                <td style={s.td}><div style={{ fontWeight: 700, color: INK }}>{r.title || "Untitled"}</div><div style={{ fontSize: 12, color: MUTED }}>{r.number}{r.source === "email" ? " · from email" : r.source === "upload" ? " · uploaded PDF" : ""}{r.job_number ? ` · Job ${r.job_number}` : ""}</div></td>
                 <td style={s.td}>{r.customer?.company || r.customer?.name || ""}</td>
                 <td style={s.td}><Status p={r} />{r.reply_flag && <div style={{ fontSize: 11, color: GD, fontWeight: 700, marginTop: 3 }}>Reply looks like a yes</div>}{r.last_error && !["accepted"].includes(r.status) && <div style={{ fontSize: 11, color: DANGER, marginTop: 3 }}>Problem: open it</div>}</td>
                 <td style={s.td}>{r.total != null ? money(r.total) : ""}</td>
@@ -247,11 +262,14 @@ function Editor({ user, id }) {
   }, [p?.ai_busy])
 
   const editable = p && ["draft", "review"].includes(p.status) && !p.ai_busy
+  const uploaded = !!p && (p.source === "upload" || !!p.upload_path)
+  // Uploaded proposals carry a typed total; everything else is priced from its lines.
+  const totalFor = (x) => (x.source === "upload" || x.upload_path) ? Math.round(Number(x.total) || 0) : computeProposal({ ...x, settings: settingsFromRow(settings) }).total
   const save = (patch) => setP((cur) => {
     const next = { ...cur, ...patch }
     clearTimeout(timer.current); setSaving(true)
     timer.current = setTimeout(async () => {
-      const t = computeProposal({ ...next, settings: settingsFromRow(settings) }).total
+      const t = totalFor(next)
       const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount"]
       const { error } = await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, next[f]])), total: t }).eq("id", id)
       setSaving(false); if (error) setErr(error.message)
@@ -269,7 +287,7 @@ function Editor({ user, id }) {
   const draftAI = async (instruction = "") => {
     // Save pending edits first so the estimator sees them.
     clearTimeout(timer.current)
-    const t = computeProposal({ ...p, settings: settingsFromRow(settings) }).total
+    const t = totalFor(p)
     const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount"]
     await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, p[f]])), total: t }).eq("id", id)
     const r = await act("ai_draft", { instruction }, "")
@@ -285,6 +303,20 @@ function Editor({ user, id }) {
     const { error } = await supabase.from("proposals").delete().eq("id", id)
     if (error) setErr("Couldn't delete."); else go("proposals")
   }
+  const [pdfUrl, setPdfUrl] = useState("")
+  const viewPath = p && (p.signed_pdf_path && uploaded ? p.signed_pdf_path : p.upload_path)
+  useEffect(() => {
+    if (!viewPath) return setPdfUrl("")
+    supabase.storage.from("proposals").createSignedUrl(viewPath, 3600).then(({ data }) => setPdfUrl(data?.signedUrl || ""))
+  }, [viewPath])
+  const uploadPdf = async (file) => {
+    if (!file) return
+    if (file.type && file.type !== "application/pdf") return setErr("Pick a PDF file.")
+    if (file.size > 15 * 1024 * 1024) return setErr("That PDF is over 15 MB.")
+    const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file) })
+    const r = await act("upload_pdf", { filename: file.name, data }, "PDF uploaded.")
+    if (!r.error && !p.title) save({ title: file.name.replace(/\.pdf$/i, "") })
+  }
   const openPdf = async (path) => {
     const { data } = await supabase.storage.from("proposals").createSignedUrl(path, 300)
     if (data?.signedUrl) window.open(data.signedUrl, "_blank"); else setErr("Couldn't open the PDF.")
@@ -292,6 +324,7 @@ function Editor({ user, id }) {
 
   const tplSettings = (p && p.settings) || settingsFromRow(settings)
   const totals = useMemo(() => (p ? computeProposal({ ...p, settings: tplSettings }) : null), [p, tplSettings])
+  const shownTotal = p ? (uploaded ? Math.round(Number(p.total) || 0) : totals.total) : 0
   const html = useMemo(() => p && settings ? renderProposalHTML({
     number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc, preparedBy: p.prepared_by,
     difficulty: p.difficulty, overview: clean(p.overview), scope: clean(p.scope), groups: p.groups, notes: clean(p.notes), exclusions: clean(p.exclusions),
@@ -416,15 +449,35 @@ function Editor({ user, id }) {
                 </Field>
                 <Field label="Prepared by" half><select style={s.input} value={p.prepared_by} onChange={(e) => save({ prepared_by: e.target.value })}>{Object.entries(PREPARERS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}</select></Field>
               </Row>
-              <Field label="Difficulty (multiplies labor hours)"><select style={s.input} value={p.difficulty} onChange={(e) => save({ difficulty: Number(e.target.value) })}>{DIFFICULTY.map(([v, l]) => <option key={v} value={v}>{l} ×{v}</option>)}</select></Field>
+              {!uploaded && <><Field label="Difficulty (multiplies labor hours)"><select style={s.input} value={p.difficulty} onChange={(e) => save({ difficulty: Number(e.target.value) })}>{DIFFICULTY.map(([v, l]) => <option key={v} value={v}>{l} ×{v}</option>)}</select></Field>
               <Field label="Walkthrough notes" hint="Everything you saw: rooms, counts, distances, panel info, access, customer wishes. The estimator writes the proposal from this.">
                 <textarea style={{ ...s.textarea, minHeight: 150 }} value={p.walk_notes} onChange={(e) => save({ walk_notes: e.target.value })} placeholder={"e.g. Kitchen remodel. 8 new 6\" wafers on 2 dimmer zones, under-cabinet lights both runs. 2 new countertop circuits + DW/disposal + micro. Panel in garage, 200A Square D, 6 open spaces. Finished ceilings, attic access above."} />
               </Field>
+              </>}
               {p.lead && <div style={{ fontSize: 12, color: MUTED, background: PANEL, padding: 10, borderRadius: 8, whiteSpace: "pre-wrap", maxHeight: 220, overflow: "auto" }}><b>From email:</b> {p.lead.from} · {p.lead.subject}{"\n\n"}{p.lead.body}</div>}
             </Section>
           </fieldset>
 
-          <Section title="Estimator" right={st?.has_ai_key === false && <span style={{ fontSize: 11, color: WARN }}>API key needed</span>}>
+          {uploaded && (
+            <Section title="Proposal PDF" right={<span style={{ fontSize: 13, fontWeight: 800, color: INK }}>{money(shownTotal)}</span>}>
+              <div style={{ fontSize: 13, color: MUTED, marginBottom: 12, lineHeight: 1.5 }}>For a proposal built outside the hub. The customer gets this PDF exactly as uploaded, with the same accept-and-sign link. Their signature is added as a last page.</div>
+              {p.upload_path
+                ? <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+                    <span style={s.badge(GD, GSOFT)}>PDF</span><span style={{ fontSize: 13, fontWeight: 600, color: INK, flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{p.upload_name || "proposal.pdf"}</span>
+                    {editable && <label style={{ ...s.btnSecondary, fontSize: 12, cursor: "pointer" }}>Replace<input type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { uploadPdf(e.target.files?.[0]); e.target.value = "" }} /></label>}
+                    {editable && <button style={{ ...s.btnGhost, fontSize: 12, color: DANGER }} onClick={() => window.confirm("Remove the uploaded PDF?") && act("remove_upload", {}, "PDF removed.")}>Remove</button>}
+                  </div>
+                : editable && <label className="btn-primary" style={{ ...s.btnPrimary, display: "block", textAlign: "center", cursor: "pointer", marginBottom: 12 }}>{busy === "upload_pdf" ? "Uploading…" : "Choose PDF to upload"}<input type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { uploadPdf(e.target.files?.[0]); e.target.value = "" }} /></label>}
+              <fieldset disabled={!editable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+                <Field label="Proposal total (what the customer accepts)" hint="Type the total exactly as it appears on the PDF. It shows on the accept page and the job.">
+                  <input style={s.input} type="number" step="1" min="0" value={p.total ?? ""} onChange={(e) => save({ total: e.target.value === "" ? null : Number(e.target.value) })} />
+                </Field>
+                <Field label="Internal notes (not sent)"><textarea style={{ ...s.textarea, minHeight: 70 }} value={p.walk_notes} onChange={(e) => save({ walk_notes: e.target.value })} /></Field>
+              </fieldset>
+            </Section>
+          )}
+
+          {!uploaded && <><Section title="Estimator" right={st?.has_ai_key === false && <span style={{ fontSize: 11, color: WARN }}>API key needed</span>}>
             {(p.ai_log || []).length === 0 && !p.ai_busy && <div style={{ fontSize: 13, color: MUTED, marginBottom: 10 }}>Fill in the customer and walkthrough notes, then let the estimator write the scope and pricing. You can edit anything after.</div>}
             <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 280, overflow: "auto", marginBottom: 10 }}>
               {(p.ai_log || []).map((m, i) => (
@@ -494,14 +547,19 @@ function Editor({ user, id }) {
               <Field label="Notes and allowances (one per line)"><ListArea value={p.notes} onChange={(v) => save({ notes: v })} rows={2} /></Field>
               <Field label="Not included (one per line)"><ListArea value={p.exclusions} onChange={(v) => save({ exclusions: v })} rows={3} /></Field>
             </Section>
-          </fieldset>
+          </fieldset></>}
+          {uploaded && (p.ai_log || []).length > 0 && (
+            <Section title="History">
+              {(p.ai_log || []).map((m, i) => <div key={i} style={{ fontSize: 13, color: INK, marginBottom: 6 }}><b>{m.who}:</b> {m.text} <span style={{ color: FAINT, fontSize: 11 }}>{fmt(m.at)}</span></div>)}
+            </Section>
+          )}
         </div>
-        <div style={{ flex: "1 1 420px", minWidth: 0, position: "sticky", top: 12 }}><DocPreview html={html} /></div>
+        <div style={{ flex: "1 1 420px", minWidth: 0, position: "sticky", top: 12 }}>{uploaded ? <PdfView url={pdfUrl} /> : <DocPreview html={html} />}</div>
       </div>
 
       {confirmSend && (
         <Modal title="Send to the customer?" onClose={() => setConfirmSend(false)} width={460}>
-          <p style={{ fontSize: 14, lineHeight: 1.6 }}><b>{c.company || c.name}</b> ({c.email || "no email"}) gets the proposal for <b>{money(totals.total)}</b> with a link to accept and sign online. After sending it's locked.</p>
+          <p style={{ fontSize: 14, lineHeight: 1.6 }}><b>{c.company || c.name}</b> ({c.email || "no email"}) gets the proposal for <b>{money(shownTotal)}</b> with a link to accept and sign online. After sending it's locked.</p>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
             <button style={s.btnSecondary} onClick={() => setConfirmSend(false)}>Cancel</button>
             <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "10px 20px" }} disabled={!!busy}

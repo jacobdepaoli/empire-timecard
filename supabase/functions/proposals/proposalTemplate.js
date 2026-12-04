@@ -233,10 +233,10 @@ body{font-family:Inter,Arial,Helvetica,sans-serif;color:${INK};-webkit-print-col
 .price .small{font-size:13px;line-height:1.5;color:#c9c8c2;margin-top:8px}
 .ov{display:flex;flex-direction:column;gap:10px}
 .ov p{margin:0;font-size:14.5px;line-height:1.6;color:#34332e}
-.foot{margin-top:0;padding-top:16px;border-top:1px solid #dadcd6;display:flex;justify-content:space-between;align-items:center;gap:24px;font-size:12px;line-height:1.5;color:#6e6c66}
+.foot{flex-shrink:0;margin-top:0;padding-top:16px;border-top:1px solid #dadcd6;display:flex;justify-content:space-between;align-items:center;gap:24px;font-size:12px;line-height:1.5;color:#6e6c66}
 .cover .foot{margin:0 56px}
 .foot .r{text-align:right}
-.band{position:relative;margin:0 -56px;height:72px;background:${INK};border-bottom:5px solid ${G};padding:0 56px;display:flex;justify-content:space-between;align-items:center;overflow:hidden}
+.band{position:relative;margin:0 -56px;height:72px;flex-shrink:0;background:${INK};border-bottom:5px solid ${G};padding:0 56px;display:flex;justify-content:space-between;align-items:center;overflow:hidden}
 .bandlogo{position:relative;height:40px;width:auto}
 .bandlabel{position:relative;font-size:12px;font-weight:600;letter-spacing:.18em;color:#c9c8c2;margin-right:110px}
 .sec{margin-top:30px;display:flex;flex-direction:column;gap:6px}

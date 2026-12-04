@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react"
 import { s, G, GD, GSOFT, INK, MUTED, BORDER } from "../../theme.js"
 import { SignaturePad, Icon } from "../../ui.jsx"
-import { callProposals, DocPreview } from "./Proposals.jsx"
+import { callProposals, DocPreview, PdfView } from "./Proposals.jsx"
 
 const longDate = (iso) => { if (!iso) return ""; const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" }) }
 const money = (n) => "$" + Math.round(Number(n) || 0).toLocaleString("en-US")
@@ -54,7 +54,7 @@ export default function SignProposal({ token }) {
       </div>
     )}
     {declined && <div style={s.card}>Thanks for letting us know. If anything changes, reply to the proposal email.</div>}
-    <DocPreview html={p.html} />
+    {p.uploaded ? <PdfView url={p.viewUrl} /> : <DocPreview html={p.html} />}
     {!accepted && !declined && (p.expired ? <div style={{ ...s.card, marginTop: 16 }}>This proposal has expired. Reply to the proposal email and we'll update it for you.</div> : (
       <div style={{ ...s.card, marginTop: 16 }}>
         <div style={{ fontSize: 18, fontWeight: 800, color: INK, marginBottom: 14 }}>Accept and sign</div>
