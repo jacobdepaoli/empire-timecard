@@ -97,3 +97,9 @@ as $$
   order by uniq.pri, uniq.code
   limit 400;
 $$;
+
+-- 5) Commercial payment terms (Jacob, 2026-12-04): commercial proposals take a 25% deposit.
+alter table public.proposal_settings add column if not exists payment_terms_commercial text
+  default 'A 25% deposit is due at acceptance to schedule the work and order materials. The balance is due upon completion.';
+update public.proposal_settings set payment_terms_commercial = coalesce(payment_terms_commercial,
+  'A 25% deposit is due at acceptance to schedule the work and order materials. The balance is due upon completion.') where id = 1;

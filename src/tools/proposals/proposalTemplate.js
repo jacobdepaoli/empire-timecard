@@ -21,6 +21,8 @@ export const DEFAULT_SETTINGS = {
   costMarkup: 30,
   validDays: 30,
   paymentTerms: 'A 50% deposit is due at acceptance to schedule the work and order materials. The balance is due upon completion.',
+  // Commercial proposals (Jacob, 2026-12-04): 25% deposit.
+  paymentTermsCommercial: 'A 25% deposit is due at acceptance to schedule the work and order materials. The balance is due upon completion.',
   warranty: 'Our workmanship is warranted for one year from completion. Manufacturer warranties apply to equipment and devices.',
 };
 
@@ -180,7 +182,7 @@ export function renderProposalHTML(input, a) {
     ${section('03', 'TERMS', 'Details and exclusions')}
     <div class="terms">
       ${excl.length ? `<div><div class="kick">NOT INCLUDED</div>${excl.map(bullet).join('')}</div>` : ''}
-      <div><div class="kick">PAYMENT</div><p>${esc(s.paymentTerms)}</p>
+      <div><div class="kick">PAYMENT</div><p>${esc(p.kind === 'commercial' && s.paymentTermsCommercial ? s.paymentTermsCommercial : s.paymentTerms)}</p>
         <div class="kick">WARRANTY</div><p>${esc(s.warranty)}</p>
         <div class="kick">VALIDITY</div><p>This proposal is valid through ${esc(longDate(valid))}. Changes to the scope after acceptance are priced as a written change order before the work is done.</p></div>
     </div>

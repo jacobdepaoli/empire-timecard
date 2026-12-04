@@ -66,7 +66,7 @@ async function caller(req: Request) {
   return me?.active ? me : null
 }
 const canPropose = (me: any, s: any) => me.is_super || (s.users || []).map((u: string) => u.toLowerCase()).includes(String(me.email).toLowerCase())
-const settingsForTemplate = (s: any) => ({ laborRate: Number(s.labor_rate), depotMarkup: Number(s.depot_markup), costMarkup: Number(s.cost_markup), validDays: s.valid_days, paymentTerms: s.payment_terms, warranty: s.warranty })
+const settingsForTemplate = (s: any) => ({ laborRate: Number(s.labor_rate), depotMarkup: Number(s.depot_markup), costMarkup: Number(s.cost_markup), validDays: s.valid_days, paymentTerms: s.payment_terms, ...(s.payment_terms_commercial ? { paymentTermsCommercial: s.payment_terms_commercial } : {}), warranty: s.warranty })
 
 function templateInput(p: any, s: any, extra: Record<string, unknown> = {}) {
   return {

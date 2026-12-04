@@ -34,7 +34,7 @@ const Status = ({ p }) => {
 }
 const fmt = (iso) => (iso ? new Date(iso).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "")
 const prepKey = (user) => (String(user?.email || "").split("@")[0] || "jacob").toLowerCase()
-const settingsFromRow = (r) => r && ({ laborRate: Number(r.labor_rate), depotMarkup: Number(r.depot_markup), costMarkup: Number(r.cost_markup), validDays: r.valid_days, paymentTerms: r.payment_terms, warranty: r.warranty })
+const settingsFromRow = (r) => r && ({ laborRate: Number(r.labor_rate), depotMarkup: Number(r.depot_markup), costMarkup: Number(r.cost_markup), validDays: r.valid_days, paymentTerms: r.payment_terms, ...(r.payment_terms_commercial ? { paymentTermsCommercial: r.payment_terms_commercial } : {}), warranty: r.warranty })
 
 function useSigs() {
   const [sigs, set] = useState({})
@@ -716,7 +716,7 @@ function Settings({ user }) {
     return () => { current = false }
   }, [term, page, version])
   const saveRow = async () => {
-    const { error } = await supabase.from("proposal_settings").update({ labor_rate: Number(row.labor_rate), depot_markup: Number(row.depot_markup), cost_markup: Number(row.cost_markup), valid_days: Number(row.valid_days), payment_terms: row.payment_terms, warranty: row.warranty, ai_model: row.ai_model, users: row.users, updated_at: new Date().toISOString() }).eq("id", 1)
+    const { error } = await supabase.from("proposal_settings").update({ labor_rate: Number(row.labor_rate), depot_markup: Number(row.depot_markup), cost_markup: Number(row.cost_markup), valid_days: Number(row.valid_days), payment_terms: row.payment_terms, payment_terms_commercial: row.payment_terms_commercial, warranty: row.warranty, ai_model: row.ai_model, users: row.users, updated_at: new Date().toISOString() }).eq("id", 1)
     if (error) setErr(error.message); else setMsg("Settings saved. New proposals use them; sent proposals keep the rates they were sent with.")
   }
   const saveUnit = async (u) => {
@@ -786,7 +786,8 @@ function Settings({ user }) {
             <Field label="Cost markup % (no HD price)" third><In type="number" value={row.cost_markup} onChange={set("cost_markup")} /></Field>
             <Field label="Valid for (days)" third><In type="number" value={row.valid_days} onChange={set("valid_days")} /></Field>
           </Row>
-          <Field label="Payment terms"><textarea style={s.textarea} value={row.payment_terms} onChange={(e) => set("payment_terms")(e.target.value)} /></Field>
+          <Field label="Payment terms (residential)"><textarea style={s.textarea} value={row.payment_terms} onChange={(e) => set("payment_terms")(e.target.value)} /></Field>
+          <Field label="Payment terms (commercial)"><textarea style={s.textarea} value={row.payment_terms_commercial || ""} onChange={(e) => set("payment_terms_commercial")(e.target.value)} /></Field>
           <Field label="Warranty"><textarea style={s.textarea} value={row.warranty} onChange={(e) => set("warranty")(e.target.value)} /></Field>
           <Row>
             <Field label="People who can use Proposals (emails, comma separated)" half><In value={(row.users || []).join(", ")} onChange={(v) => set("users")(v.split(",").map((x) => x.trim()).filter(Boolean))} /></Field>
