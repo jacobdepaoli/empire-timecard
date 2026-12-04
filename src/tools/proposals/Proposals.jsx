@@ -305,10 +305,14 @@ function Editor({ user, id }) {
   }
   const [pdfUrl, setPdfUrl] = useState("")
   const viewPath = p && (p.signed_pdf_path && uploaded ? p.signed_pdf_path : p.upload_path)
+  // A replaced PDF keeps the same path, so re-sign after every upload and add a version so the
+  // browser doesn't keep showing the old copy.
+  const uploadStamp = (p?.ai_log || []).filter((m) => String(m.text || "").startsWith("Uploaded")).length
   useEffect(() => {
     if (!viewPath) return setPdfUrl("")
-    supabase.storage.from("proposals").createSignedUrl(viewPath, 3600).then(({ data }) => setPdfUrl(data?.signedUrl || ""))
-  }, [viewPath])
+    supabase.storage.from("proposals").createSignedUrl(viewPath, 3600)
+      .then(({ data }) => setPdfUrl(data?.signedUrl ? `${data.signedUrl}&v=${uploadStamp}-${Date.now()}` : ""))
+  }, [viewPath, uploadStamp])
   const uploadPdf = async (file) => {
     if (!file) return
     if (file.type && file.type !== "application/pdf") return setErr("Pick a PDF file.")
