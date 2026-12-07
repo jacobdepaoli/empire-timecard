@@ -55,6 +55,18 @@ export default function SignProposal({ token }) {
     )}
     {declined && <div style={s.card}>Thanks for letting us know. If anything changes, reply to the proposal email.</div>}
     {p.uploaded ? <PdfView url={p.viewUrl} /> : <DocPreview html={p.html} />}
+    {(p.attachments || []).length > 0 && (
+      <div style={{ ...s.card, marginTop: 16 }}>
+        <div style={{ fontSize: 16, fontWeight: 800, color: INK, marginBottom: 8 }}>Supporting documents</div>
+        {p.attachments.map((a, i) => (
+          <a key={i} href={a.url} target="_blank" rel="noreferrer" style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderTop: i ? `1px solid ${BORDER}` : "none", color: INK, textDecoration: "none", fontSize: 14 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: GD, background: GSOFT, borderRadius: 6, padding: "3px 6px" }}>{(a.name.split(".").pop() || "file").slice(0, 4).toUpperCase()}</span>
+            <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", fontWeight: 600 }}>{a.name}</span>
+            <span style={{ fontSize: 12, color: GD, fontWeight: 700 }}>Download</span>
+          </a>
+        ))}
+      </div>
+    )}
     {!accepted && !declined && (p.expired ? <div style={{ ...s.card, marginTop: 16 }}>This proposal has expired. Reply to the proposal email and we'll update it for you.</div> : (
       <div style={{ ...s.card, marginTop: 16 }}>
         <div style={{ fontSize: 18, fontWeight: 800, color: INK, marginBottom: 14 }}>Accept and sign</div>

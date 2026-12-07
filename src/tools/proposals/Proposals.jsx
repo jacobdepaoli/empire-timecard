@@ -321,9 +321,29 @@ function Editor({ user, id }) {
     const r = await act("upload_pdf", { filename: file.name, data }, "PDF uploaded.")
     if (!r.error && !p.title) save({ title: file.name.replace(/\.pdf$/i, "") })
   }
+  // Attachments: plans, photos, spec sheets. Customer ones go out with the proposal email and show on the accept page.
+  const [attaching, setAttaching] = useState("")
+  const attachOpen = p && !["accepted", "void", "declined"].includes(p.status) && !p.ai_busy
+  const addAttachments = async (files) => {
+    const list = [...(files || [])]
+    if (!list.length) return
+    setErr(""); setMsg("")
+    let added = 0
+    for (const [i, file] of list.entries()) {
+      if (file.size > 15 * 1024 * 1024) { setErr(`${file.name} is over 15 MB.`); continue }
+      setAttaching(`Uploading ${list.length > 1 ? `${i + 1} of ${list.length}` : file.name}…`)
+      const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file) })
+      const r = await callProposals({ action: "add_attachment", id, filename: file.name, type: file.type, data })
+      if (r.error) { setErr(r.error); break }
+      added++
+    }
+    setAttaching("")
+    if (added) { setMsg(`${added} file${added === 1 ? "" : "s"} attached.`); await load() }
+  }
+  const sizeText = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`
   const openPdf = async (path) => {
     const { data } = await supabase.storage.from("proposals").createSignedUrl(path, 300)
-    if (data?.signedUrl) window.open(data.signedUrl, "_blank"); else setErr("Couldn't open the PDF.")
+    if (data?.signedUrl) window.open(data.signedUrl, "_blank"); else setErr("Couldn't open that file.")
   }
 
   const tplSettings = (p && p.settings) || settingsFromRow(settings)
@@ -480,6 +500,23 @@ function Editor({ user, id }) {
               </fieldset>
             </Section>
           )}
+
+          <Section title="Attachments" right={<span style={{ fontSize: 12, color: MUTED }}>{(p.attachments || []).length || ""}</span>}>
+            <div style={{ fontSize: 13, color: MUTED, marginBottom: 10, lineHeight: 1.5 }}>Plans, photos, spec sheets, cut sheets. Files marked "Customer" go out with the proposal email and can be downloaded from the accept page. Unchecked files stay internal.</div>
+            {(p.attachments || []).map((a) => (
+              <div key={a.path} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "7px 0", borderTop: `1px solid ${BORDER}` }}>
+                <span style={s.badge(GD, GSOFT)}>{(a.name.split(".").pop() || "file").slice(0, 4).toUpperCase()}</span>
+                <button style={{ ...s.btnGhost, padding: 0, fontSize: 13, fontWeight: 600, color: INK, flex: 1, minWidth: 0, textAlign: "left", overflowWrap: "anywhere" }} title="Open" onClick={() => openPdf(a.path)}>{a.name}</button>
+                <span style={{ fontSize: 11, color: FAINT }}>{sizeText(a.size)}</span>
+                <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: a.customer !== false ? GD : MUTED, cursor: attachOpen ? "pointer" : "default" }}>
+                  <input type="checkbox" checked={a.customer !== false} disabled={!attachOpen || !!busy} style={{ accentColor: G }} onChange={(e) => act("set_attachment", { path: a.path, customer: e.target.checked }, e.target.checked ? "Will be sent to the customer." : "Kept internal.")} />Customer
+                </label>
+                {attachOpen && <button style={{ ...s.btnGhost, color: DANGER, padding: "2px 6px" }} title="Remove" onClick={() => window.confirm(`Remove ${a.name}?`) && act("remove_attachment", { path: a.path }, "Attachment removed.")}>✕</button>}
+              </div>
+            ))}
+            {attachOpen && <label style={{ ...s.btnSecondary, display: "block", textAlign: "center", cursor: attaching ? "wait" : "pointer", marginTop: (p.attachments || []).length ? 10 : 0 }}>{attaching || "+ Add files"}<input type="file" multiple hidden disabled={!!attaching} accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,.gif,.doc,.docx,.xls,.xlsx,.csv,.txt,.dwg,.dxf,.zip,application/pdf,image/*" onChange={(e) => { addAttachments(e.target.files); e.target.value = "" }} /></label>}
+            {["sent", "viewed"].includes(p.status) && (p.attachments || []).length > 0 && <div style={{ fontSize: 11, color: FAINT, marginTop: 8 }}>Already sent: changes show on the customer's page right away, and Resend emails the current customer files.</div>}
+          </Section>
 
           {!uploaded && <><Section title="Estimator" right={st?.has_ai_key === false && <span style={{ fontSize: 11, color: WARN }}>API key needed</span>}>
             {(p.ai_log || []).length === 0 && !p.ai_busy && <div style={{ fontSize: 13, color: MUTED, marginBottom: 10 }}>Fill in the customer and walkthrough notes, then let the estimator write the scope and pricing. You can edit anything after.</div>}

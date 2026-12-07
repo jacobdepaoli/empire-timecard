@@ -13,6 +13,8 @@
 //   save_ai_key { key }             Jacob only
 //   upload_pdf { id, filename, data } a proposal PDF built outside the hub (source "upload"); sent as-is, signed on an added page
 //   remove_upload { id }
+//   add_attachment { id, filename, type, data } · remove_attachment { id, path } · set_attachment { id, path, customer }
+//                                   extra files (plans, photos, spec sheets); customer ones go with the proposal email and accept page
 // Public (no login):
 //   public_get { token } · public_accept { token, name, signature, consent } · public_decline { token, reason }
 //
@@ -96,6 +98,23 @@ async function download(path: string) {
   return new Uint8Array(await data.arrayBuffer())
 }
 const fileName = (p: any, signed: boolean) => `${signed ? "Accepted " : ""}Empire Electric Proposal ${p.number} - ${p.customer?.company || p.customer?.name || ""}.pdf`.replace(/[\\/:*?"<>|]/g, "").replace(/\s+-\s*\.pdf$/, ".pdf")
+
+// ─── attachments ───
+const ATTACH_MAX = 15 * 1024 * 1024       // per file
+const EMAIL_MAX = 18 * 1024 * 1024        // everything attached to one email
+const BLOCKED_EXT = /\.(exe|bat|cmd|com|msi|js|vbs|ps1|sh|scr|jar|app|dmg)$/i
+const forCustomer = (p: any) => (p.attachments || []).filter((a: any) => a.customer !== false)
+async function attachmentFiles(p: any, room: number) {
+  // Customer attachments for an email, as long as they fit; the rest are left to the accept page links.
+  const out: { filename: string; content: Uint8Array; type: string }[] = []
+  let used = 0, skipped = 0
+  for (const a of forCustomer(p)) {
+    if (used + Number(a.size || 0) > room) { skipped++; continue }
+    try { const bytes = await download(a.path); used += bytes.length; out.push({ filename: a.name, content: bytes, type: a.type || "application/octet-stream" }) }
+    catch { skipped++ }
+  }
+  return { files: out, skipped }
+}
 
 // ─── Gmail ───────────────────────────────────────────────────────────────────
 // Two connections share one Google app: "main" (admin@, set up in Offers → Email setup) sends offers,
@@ -343,15 +362,17 @@ async function sendProposal(p: any, me: any) {
   await upload(path, pdf, "application/pdf")
   const c = row.customer || {}
   const greet = (c.contact_name || c.name || "").split(" ")[0] || "there"
+  const extra = await attachmentFiles(row, EMAIL_MAX - pdf.length)
+  const attachNote = forCustomer(row).length ? (extra.skipped ? `Supporting documents are on your proposal page (${forCustomer(row).length} file${forCustomer(row).length === 1 ? "" : "s"}).` : `Supporting documents are attached too.`) : ""
   const html = emailHtml(`Your proposal from Empire Electric`, P(`Hi ${esc(greet)},`) +
-    P(`Thank you for the opportunity. Your proposal for <b>${esc(row.title)}</b> is attached. The total is <b>${money(total)}</b>, and it's valid through ${esc(longDate(row.valid_until))}.`) +
+    P(`Thank you for the opportunity. Your proposal for <b>${esc(row.title)}</b> is attached. The total is <b>${money(total)}</b>, and it's valid through ${esc(longDate(row.valid_until))}.`) + (attachNote ? P(esc(attachNote)) : "") +
     P("You can review it and accept online here:") + btn(acceptLink(row.token), "Review and accept") +
     P(`Questions or changes? Just reply to this email.`) + P("Thank you,<br>Empire Electric"))
-  const text = `Hi ${greet},\n\nThank you for the opportunity. Your proposal for ${row.title} is attached. The total is ${money(total)}, valid through ${longDate(row.valid_until)}.\n\nReview and accept online: ${acceptLink(row.token)}\n\nQuestions or changes? Just reply to this email.\n\nThank you,\nEmpire Electric`
+  const text = `Hi ${greet},\n\nThank you for the opportunity. Your proposal for ${row.title} is attached. The total is ${money(total)}, valid through ${longDate(row.valid_until)}.${attachNote ? " " + attachNote : ""}\n\nReview and accept online: ${acceptLink(row.token)}\n\nQuestions or changes? Just reply to this email.\n\nThank you,\nEmpire Electric`
   const lead = row.source === "email" ? row.lead : null
   const inThread = !!(lead?.thread_id && await getSecret("leads_refresh_token"))
   await sendMail({
-    to: [c.email], html, text, attachments: [{ filename: fileName(row, false), content: pdf }],
+    to: [c.email], html, text, attachments: [{ filename: fileName(row, false), content: pdf }, ...extra.files],
     subject: inThread ? (/^re:/i.test(lead.subject || "") ? lead.subject : `Re: ${lead.subject || row.title}`) : `Proposal ${row.number}: ${row.title}`,
     ...(inThread ? { account: "leads" as Account, threadId: lead.thread_id, inReplyTo: lead.message_id } : {}),
   })
@@ -387,6 +408,41 @@ async function staffAction(me: any, s: any, b: any) {
       const log = [...(p.ai_log || []), { who: me.name, text: `Uploaded ${name} (${pages} page${pages === 1 ? "" : "s"}).`, at: new Date().toISOString(), kind: "note" }]
       await db.from("proposals").update({ upload_path: path, upload_name: name, ai_log: log, last_error: null }).eq("id", id)
       return json({ ok: true, pages })
+    }
+    case "add_attachment": {
+      // Plans, photos, spec sheets. Body: { id, filename, type, data: base64 }. Allowed until the proposal is accepted.
+      if (["accepted", "void", "declined"].includes(p.status)) return json({ error: "This proposal is closed." }, 400)
+      const name = String(b.filename || "file").replace(/[\\/:*?"<>|]/g, "").trim().slice(0, 160) || "file"
+      if (BLOCKED_EXT.test(name)) return json({ error: "That type of file can't be attached." }, 400)
+      const raw = String(b.data || "").replace(/^data:[^,]*,/, "")
+      if (!raw) return json({ error: "Pick a file to attach." }, 400)
+      if (raw.length > Math.ceil(ATTACH_MAX * 4 / 3) + 4) return json({ error: `${name} is over 15 MB.` }, 400)
+      let bytes: Uint8Array
+      try { bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)) } catch { return json({ error: "Couldn't read that file." }, 400) }
+      if ((p.attachments || []).length >= 20) return json({ error: "20 attachments max per proposal." }, 400)
+      const type = String(b.type || "").slice(0, 120) || "application/octet-stream"
+      const path = `${id}/attachments/${randomToken(6)}-${name.replace(/[^A-Za-z0-9._-]+/g, "_")}`
+      await upload(path, bytes, type)
+      const entry = { path, name, size: bytes.length, type, customer: b.customer !== false, by: me.name, at: new Date().toISOString() }
+      // Re-read so two uploads at once don't overwrite each other.
+      const { data: cur } = await db.from("proposals").select("attachments").eq("id", id).single()
+      await db.from("proposals").update({ attachments: [...(cur?.attachments || []), entry] }).eq("id", id)
+      return json({ ok: true, attachment: entry })
+    }
+    case "remove_attachment": {
+      if (["accepted", "void", "declined"].includes(p.status)) return json({ error: "This proposal is closed." }, 400)
+      const path = String(b.path || "")
+      const a = (p.attachments || []).find((x: any) => x.path === path)
+      if (!a) return json({ error: "Attachment not found." }, 404)
+      await db.storage.from("proposals").remove([path])
+      await db.from("proposals").update({ attachments: (p.attachments || []).filter((x: any) => x.path !== path) }).eq("id", id)
+      return json({ ok: true })
+    }
+    case "set_attachment": {
+      if (["accepted", "void", "declined"].includes(p.status)) return json({ error: "This proposal is closed." }, 400)
+      const path = String(b.path || "")
+      await db.from("proposals").update({ attachments: (p.attachments || []).map((x: any) => x.path === path ? { ...x, customer: !!b.customer } : x) }).eq("id", id)
+      return json({ ok: true })
     }
     case "remove_upload": {
       if (!["draft", "review"].includes(p.status)) return json({ error: "Sent proposals can't be changed." }, 400)
@@ -449,7 +505,8 @@ async function staffAction(me: any, s: any, b: any) {
       if (!["sent", "viewed"].includes(p.status)) return json({ error: "Only sent proposals can be resent." }, 400)
       try {
         const pdf = await download(p.sent_pdf_path)
-        await sendMail({ to: [p.customer.email], subject: `Proposal ${p.number}: ${p.title}`, attachments: [{ filename: fileName(p, false), content: pdf }],
+        const extra = await attachmentFiles(p, EMAIL_MAX - pdf.length)
+        await sendMail({ to: [p.customer.email], subject: `Proposal ${p.number}: ${p.title}`, attachments: [{ filename: fileName(p, false), content: pdf }, ...extra.files],
           html: emailHtml("Your proposal from Empire Electric", P(`Here's your proposal for <b>${esc(p.title)}</b> again (${money(p.total)}).`) + btn(acceptLink(p.token), "Review and accept") + P("Thank you,<br>Empire Electric")),
           text: `Here's your proposal for ${p.title} again (${money(p.total)}).\n\nReview and accept: ${acceptLink(p.token)}\n\nThank you,\nEmpire Electric` })
         return json({ ok: true })
@@ -523,7 +580,8 @@ async function publicGet(token: string) {
     html = renderProposalHTML(templateInput(p, s, sig ? { signed: signedBlock(p, "data:image/png;base64," + b64(sig)) } : {}), proposalAssets(SITE, sigs))
     if (p.signed_pdf_path) pdfUrl = (await db.storage.from("proposals").createSignedUrl(p.signed_pdf_path, 60 * 60 * 24 * 7, { download: fileName(p, true) })).data?.signedUrl || ""
   } else html = renderProposalHTML(templateInput(p, s), proposalAssets(SITE, sigs))
-  return json({ status: p.status, title: p.title, number: p.number, total: p.total, customerName: p.customer?.contact_name || p.customer?.name || "", html, pdfUrl, viewUrl, uploaded: !!p.upload_path, validUntil: p.valid_until, expired: !!expired(p), jobNumber: p.job_number })
+  const attachments = await Promise.all(forCustomer(p).map(async (a: any) => ({ name: a.name, size: a.size, type: a.type, url: await signedUrl(a.path, a.name) })))
+  return json({ attachments, status: p.status, title: p.title, number: p.number, total: p.total, customerName: p.customer?.contact_name || p.customer?.name || "", html, pdfUrl, viewUrl, uploaded: !!p.upload_path, validUntil: p.valid_until, expired: !!expired(p), jobNumber: p.job_number })
 }
 // Uploaded proposals: the customer's signature goes on an added last page, appended to the PDF they read.
 async function withAcceptancePage(original: Uint8Array, page: Uint8Array) {
