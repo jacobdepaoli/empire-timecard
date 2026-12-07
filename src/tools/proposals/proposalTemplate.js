@@ -63,7 +63,7 @@ export const optionName = (g) => {
   const n = String(g.name || '').trim();
   if (!OPTION_WORD.test(n)) return n || 'Option';
   // "OPTION: LED lighting", "Alt 2 - Generator", "Option A: ..." -> text after the label
-  const m = /^\s*(option(al)?|alt(ernate)?|add[- ]?alt(ernate)?)\s*(#?\s*[A-Z0-9]{1,2})?\s*[:\-\u2013\u2014.)]\s*(.+)$/i.exec(n);
+  const m = /^\s*(option(al)?|alt(ernate)?|add[- ]?alt(ernate)?)\s*(#?\s*[A-Z0-9]{1,2})?\s*[:\-–—.)]\s*(.+)$/i.exec(n);
   const rest = (m ? m[m.length - 1] : n.replace(OPTION_WORD, '')).trim();
   return rest ? rest[0].toUpperCase() + rest.slice(1) : n;
 };
