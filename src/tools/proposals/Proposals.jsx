@@ -9,7 +9,7 @@ import { supabase } from "../../supabase.js"
 import { s, G, GD, GSOFT, INK, MUTED, FAINT, BORDER, PANEL, WARN, WSOFT, DANGER, INK_BG, SURFACE } from "../../theme.js"
 import { Icon, Modal } from "../../ui.jsx"
 import { go } from "../../router.js"
-import { renderProposalHTML, previewProposalHTML, proposalAssets, computeProposal, lineAmount, lineHours, materialUnitPrice, money, DIFFICULTY, PREPARERS } from "./proposalTemplate.js"
+import { renderProposalHTML, previewProposalHTML, paginateProposal, proposalAssets, computeProposal, lineAmount, lineHours, materialUnitPrice, money, DIFFICULTY, PREPARERS } from "./proposalTemplate.js"
 
 export const canUseProposals = (user) => !!user && (user.is_super || user.can_propose)
 
@@ -59,11 +59,18 @@ export function PdfView({ url, height = 1000 }) {
 export function DocPreview({ html, width = 816, pageH = 1056 }) {
   const box = useRef(null); const [w, setW] = useState(600)
   useEffect(() => { const ro = new ResizeObserver(([e]) => setW(e.contentRect.width)); if (box.current) ro.observe(box.current); return () => ro.disconnect() }, [])
-  const pages = Math.max(1, (html.match(/<section class="page/g) || []).length)
+  // The preview is sandboxed without scripts, so lay out the pages from here (same code the PDF runs).
+  const [paged, setPaged] = useState(0)
+  useEffect(() => setPaged(0), [html])
+  const onLoad = (e) => {
+    const doc = e.currentTarget.contentDocument
+    if (doc) paginateProposal(doc).then(() => setPaged(doc.querySelectorAll(".page").length))
+  }
+  const pages = paged || Math.max(1, (html.match(/<section class="page/g) || []).length)
   const scale = Math.min(1, w / width), H = pages * pageH + (pages + 1) * 16 + 16
   return (
     <div ref={box} style={{ width: "100%", height: H * scale, overflow: "hidden", borderRadius: 12, background: "#d9dcd6" }}>
-      <iframe title="Proposal preview" srcDoc={previewProposalHTML(html)} sandbox="allow-same-origin" style={{ width, height: H, border: 0, transform: `scale(${scale})`, transformOrigin: "0 0", display: "block" }} />
+      <iframe title="Proposal preview" srcDoc={previewProposalHTML(html)} sandbox="allow-same-origin" onLoad={onLoad} style={{ width, height: H, border: 0, transform: `scale(${scale})`, transformOrigin: "0 0", display: "block" }} />
     </div>
   )
 }
@@ -401,6 +408,7 @@ function Editor({ user, id }) {
           {p.sent_pdf_path && <button style={s.btnSecondary} onClick={() => openPdf(p.sent_pdf_path)}>Sent PDF</button>}
           {p.signed_pdf_path && <button style={s.btnSecondary} onClick={() => openPdf(p.signed_pdf_path)}>Accepted PDF</button>}
           {["sent", "viewed"].includes(p.status) && <button style={s.btnSecondary} disabled={!!busy} onClick={() => act("resend", {}, `Emailed again to ${c.email}.`)}>Resend</button>}
+          {attachOpen && <label style={{ ...s.btnSecondary, cursor: attaching ? "wait" : "pointer" }} title="Attach plans, photos or spec sheets">{attaching ? "Uploading…" : `Attach files${(p.attachments || []).length ? ` (${p.attachments.length})` : ""}`}<input type="file" multiple hidden disabled={!!attaching} onChange={(e) => { addAttachments(e.target.files); e.target.value = "" }} /></label>}
           <button style={s.btnSecondary} onClick={duplicate}>Duplicate</button>
           {!["accepted", "void"].includes(p.status) && p.status !== "draft" && <button style={s.btnWarn} onClick={() => window.confirm("Void this proposal? The customer's link will stop working.") && act("void", {}, "Voided.")}>Void</button>}
           {user.is_super && <button style={s.btnDanger} onClick={remove}>Delete</button>}
@@ -550,13 +558,16 @@ function Editor({ user, id }) {
               <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12, color: MUTED, marginBottom: 12 }}>
                 <span><b style={{ color: INK }}>{totals.hours}</b> labor hrs</span><span>Labor <b style={{ color: INK }}>{money(totals.labor)}</b></span>
                 <span>Material <b style={{ color: INK }}>{money(totals.material)}</b>{margin != null && ` (${margin}% over cost)`}</span><span>Other <b style={{ color: INK }}>{money(totals.other)}</b></span>
-                <span>@ ${tplSettings.laborRate}/hr</span>
+                <span>@ ${tplSettings.laborRate}/hr</span>{totals.options.length > 0 && <span style={{ color: WARN }}>Options <b>+{money(totals.options.reduce((a, o) => a + o.total, 0))}</b> (not in total)</span>}
               </div>
               {groups.map((g, gi) => (
                 <div key={gi} style={{ border: `1px solid ${BORDER}`, borderRadius: 10, padding: 10, marginBottom: 10 }}>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
                     <input style={{ ...s.input, fontWeight: 700, flex: 1 }} value={g.name} onChange={(e) => setGroups(groups.map((x, i) => i === gi ? { ...x, name: e.target.value } : x))} />
-                    <span style={{ fontWeight: 800, minWidth: 70, textAlign: "right" }}>{money(totals.groups[gi]?.total)}</span>
+                    <label title="Optional add-on: priced on the proposal but not in the total" style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: totals.groups[gi]?.option ? WARN : MUTED, cursor: "pointer", whiteSpace: "nowrap" }}>
+                      <input type="checkbox" checked={!!totals.groups[gi]?.option} style={{ accentColor: WARN }} onChange={(e) => setGroups(groups.map((x, i) => i !== gi ? x : { ...x, option: e.target.checked, name: e.target.checked ? x.name : String(x.name || "").replace(/^\s*(option(al)?|alt(ernate)?|add[- ]?alt(ernate)?)\s*(#?\s*[A-Z0-9]{1,2})?\s*[:\-\u2013\u2014.)]\s*/i, "") }))} />Option
+                    </label>
+                    <span style={{ fontWeight: 800, minWidth: 70, textAlign: "right", color: totals.groups[gi]?.option ? WARN : INK }}>{totals.groups[gi]?.option ? "+" : ""}{money(totals.groups[gi]?.total)}</span>
                     {editable && <button style={{ ...s.btnGhost, color: DANGER, padding: "4px 6px" }} title="Remove group" onClick={() => window.confirm("Remove this group?") && setGroups(groups.filter((_, i) => i !== gi))}>✕</button>}
                   </div>
                   {g.lines.map((l, li) => (
@@ -575,7 +586,7 @@ function Editor({ user, id }) {
                 </div>
               ))}
               {editable && <button style={{ ...s.btnSecondary, fontSize: 12 }} onClick={() => setGroups([...groups, { name: "New group", lines: [] }])}>+ Add group</button>}
-              <div style={{ fontSize: 11, color: FAINT, marginTop: 8, lineHeight: 1.5 }}>Labor: qty × hours each × difficulty × rate. Material: Home Depot price +{tplSettings.depotMarkup}%, or our cost +{tplSettings.costMarkup}%. Orange prices are the estimator's guesses; check them.</div>
+              <div style={{ fontSize: 11, color: FAINT, marginTop: 8, lineHeight: 1.5 }}>Labor: qty × hours each × difficulty × rate. Material: Home Depot price +{tplSettings.depotMarkup}%, or our cost +{tplSettings.costMarkup}%. Orange prices are the estimator's guesses; check them. Groups marked Option show as optional add-ons and are not in the total.</div>
               <Row>
                 <Field label="Discount label" half><In value={p.discount?.label} onChange={(v) => save({ discount: { ...(p.discount || {}), label: v } })} placeholder="e.g. Repeat customer discount" /></Field>
                 <Field label="Discount $" half><In type="number" value={p.discount?.amount} onChange={(v) => save({ discount: { ...(p.discount || {}), amount: Number(v) || 0 } })} /></Field>
@@ -601,6 +612,7 @@ function Editor({ user, id }) {
       {confirmSend && (
         <Modal title="Send to the customer?" onClose={() => setConfirmSend(false)} width={460}>
           <p style={{ fontSize: 14, lineHeight: 1.6 }}><b>{c.company || c.name}</b> ({c.email || "no email"}) gets the proposal for <b>{money(shownTotal)}</b> with a link to accept and sign online. After sending it's locked.</p>
+          <p style={{ fontSize: 13, lineHeight: 1.5, color: MUTED }}>{(p.attachments || []).filter((a) => a.customer !== false).length ? `Attached: ${(p.attachments || []).filter((a) => a.customer !== false).map((a) => a.name).join(", ")}.` : "No attachments. Use Attach files at the top to add plans or photos first."}</p>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
             <button style={s.btnSecondary} onClick={() => setConfirmSend(false)}>Cancel</button>
             <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "10px 20px" }} disabled={!!busy}

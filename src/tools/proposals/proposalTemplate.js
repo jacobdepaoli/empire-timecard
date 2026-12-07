@@ -55,26 +55,42 @@ export function lineAmount(line, s = DEFAULT_SETTINGS, difficulty = 1) {
   return r2(qty * Number(line.price || 0));
 }
 
+// A group is an optional add-on (priced, but not in the total) when flagged, or when its name starts
+// with Option / Optional / Alt / Alternate / Add Alt. The prefix is dropped on the proposal.
+const OPTION_WORD = /^\s*(option(al)?|alt(ernate)?|add[- ]?alt(ernate)?)\b/i;
+export const isOption = (g) => !!(g && (g.option || OPTION_WORD.test(String(g.name || ''))));
+export const optionName = (g) => {
+  const n = String(g.name || '').trim();
+  if (!OPTION_WORD.test(n)) return n || 'Option';
+  // "OPTION: LED lighting", "Alt 2 - Generator", "Option A: ..." -> text after the label
+  const m = /^\s*(option(al)?|alt(ernate)?|add[- ]?alt(ernate)?)\s*(#?\s*[A-Z0-9]{1,2})?\s*[:\-\u2013\u2014.)]\s*(.+)$/i.exec(n);
+  const rest = (m ? m[m.length - 1] : n.replace(OPTION_WORD, '')).trim();
+  return rest ? rest[0].toUpperCase() + rest.slice(1) : n;
+};
+
 // Totals for the whole proposal. Group totals are rounded to whole dollars, and the
-// grand total is the sum of what the customer sees.
+// grand total is the sum of what the customer sees. Option groups are priced but left out of the total.
 export function computeProposal(p) {
   const s = { ...DEFAULT_SETTINGS, ...(p.settings || {}) };
   const diff = Number(p.difficulty || 1);
   let hours = 0, labor = 0, material = 0, other = 0, materialCost = 0;
   const groups = (p.groups || []).map((g) => {
+    const option = isOption(g);
     let t = 0;
     for (const l of g.lines || []) {
       const a = lineAmount(l, s, diff);
       t += a;
+      if (option) continue;
       if (l.type === 'labor') { labor += a; hours += lineHours(l, diff); }
       else if (l.type === 'material') { material += a; materialCost += Number(l.qty || 0) * Number(l.cost || l.depot || 0); }
       else other += a;
     }
-    return { name: g.name, total: Math.round(t) };
+    return { name: g.name, total: Math.round(t), option };
   });
-  const subtotal = groups.reduce((a, g) => a + g.total, 0);
+  const subtotal = groups.reduce((a, g) => a + (g.option ? 0 : g.total), 0);
+  const options = (p.groups || []).map((g, i) => [g, groups[i]]).filter(([, c]) => c.option).map(([g, c]) => ({ name: optionName(g), total: c.total }));
   const discount = Math.round(Number(p.discount?.amount || 0));
-  return { groups, subtotal, discount, total: Math.max(0, subtotal - discount), hours: r2(hours), labor: r2(labor), material: r2(material), other: r2(other), materialCost: r2(materialCost), settings: s };
+  return { groups, options, subtotal, discount, total: Math.max(0, subtotal - discount), hours: r2(hours), labor: r2(labor), material: r2(material), other: r2(other), materialCost: r2(materialCost), settings: s };
 }
 
 // ---------- helpers ----------
@@ -101,7 +117,7 @@ const SLASHES_BIG = `<svg class="slashes" width="300" height="400" viewBox="0 0 
 const SLASHES_SMALL = `<svg class="slashes" width="160" height="72" viewBox="0 0 160 72" aria-hidden="true"><polygon points="100,0 124,0 100,72 76,72" class="s1"/><polygon points="138,0 150,0 126,72 114,72" class="s2"/></svg>`;
 
 function footer(n, total, p) {
-  return `<div class="foot"><div>Empire Electric &amp; Integrated Technologies<br>19 Glen Carran Circle, Sparks, NV 89431</div><div class="r">info@empireelectricnv.com${p.number ? ' · ' + esc(p.number) : ''}<br>Page ${n} of ${total}</div></div>`;
+  return `<div class="foot"><div>Empire Electric &amp; Integrated Technologies<br>19 Glen Carran Circle, Sparks, NV 89431</div><div class="r">info@empireelectricnv.com${p.number ? ' · ' + esc(p.number) : ''}<br>Page <span class="pn">${n}</span> of <span class="pt">${total}</span></div></div>`;
 }
 function band(a, label) {
   return `<div class="band">${SLASHES_SMALL}<img src="${a.logo}" alt="Empire Electric" class="bandlogo"><div class="bandlabel">${esc(label)}</div></div>`;
@@ -129,7 +145,8 @@ export function renderProposalHTML(input, a) {
   const siteBlock = [site.address, [site.city, [site.state, site.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).map(esc).join('<br>');
 
   // Split long scope/price lists over extra pages so nothing overflows.
-  const bothFit = scope.length <= 14 && c.groups.length <= 9 && notes.length <= 3;
+  // Scope and price share a page when short; paginateProposal() moves anything that still doesn't fit.
+  const bothFit = scope.length <= 10 && c.groups.length <= 8 && notes.length <= 2;
   const pages = [];
 
   // Page 1: cover
@@ -138,7 +155,7 @@ export function renderProposalHTML(input, a) {
       <img src="${a.logo}" alt="Empire Electric" class="herologo">
       <div class="grow"></div>
       <div class="kick light">${kind}</div>
-      <h1>${esc(p.title || 'Electrical Proposal')}</h1>
+      <h1 class="${String(p.title || '').length > 44 ? 'xl' : String(p.title || '').length > 26 ? 'l' : ''}">${esc(p.title || 'Electrical Proposal')}</h1>
       ${p.subtitle ? `<p class="sub">${esc(p.subtitle)}</p>` : ''}
     </div>
     <div class="trio">
@@ -151,7 +168,7 @@ export function renderProposalHTML(input, a) {
         ${c.discount ? `<div class="was">Original price <s>${money(c.subtotal)}</s></div>` : ''}
         <div class="big">${money(c.total)}</div>
         ${c.discount ? `<div class="tag">${esc((p.discount?.label || 'DISCOUNT').toUpperCase())} · SAVE ${money(c.discount)}</div>` : ''}
-        <div class="small">Permitted, installed, tested, and cleaned up. No sales tax.</div>
+        <div class="small">Permitted, installed, tested, and cleaned up. No sales tax.${c.options.length ? ` Optional add-on${c.options.length === 1 ? '' : 's'} priced separately.` : ''}</div>
       </div>
       <div class="ov"><div class="kick">PROJECT OVERVIEW</div>
         ${overview.map((t) => `<p>${esc(t)}</p>`).join('') || '<p>&nbsp;</p>'}
@@ -163,9 +180,11 @@ export function renderProposalHTML(input, a) {
   const scopeHTML = `${section('01', 'SCOPE OF WORK', 'What’s included')}<div class="bullets">${scope.map(bullet).join('')}</div>`;
   const priceHTML = `${section('02', 'INVESTMENT', 'Price breakdown')}
     <table class="tbl"><thead><tr><th>INCLUDED SCOPE</th><th class="r">PRICE</th></tr></thead><tbody>
-    ${c.groups.map((g, i) => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(g.name)}</td><td class="r">${money(g.total)}</td></tr>`).join('')}
+    ${c.groups.filter((g) => !g.option).map((g, i) => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(g.name)}</td><td class="r">${money(g.total)}</td></tr>`).join('')}
     ${c.discount ? `<tr class="sub"><td>Subtotal</td><td class="r">${money(c.subtotal)}</td></tr><tr><td class="green">${esc(p.discount?.label || 'Discount')}</td><td class="r green">−${money(c.discount)}</td></tr>` : ''}
     <tr class="tot"><td>Total installed price</td><td class="r">${money(c.total)}</td></tr></tbody></table>
+    ${c.options.length ? `<table class="tbl opt"><thead><tr><th>OPTIONAL ADD-ONS (NOT IN THE TOTAL)</th><th class="r">ADD</th></tr></thead><tbody>
+    ${c.options.map((g, i) => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(g.name)}</td><td class="r">+${money(g.total)}</td></tr>`).join('')}</tbody></table>` : ''}
     ${notes.length ? `<div class="note">${notes.map((t) => `<p>${esc(t)}</p>`).join('')}</div>` : ''}`;
 
   if (bothFit) {
@@ -180,14 +199,15 @@ export function renderProposalHTML(input, a) {
   const signer = a.signatures?.jacob;
   pages.push((n, T) => `<section class="page">${band(a, label)}
     ${section('03', 'TERMS', 'Details and exclusions')}
-    <div class="terms">
-      ${excl.length ? `<div><div class="kick">NOT INCLUDED</div>${excl.map(bullet).join('')}</div>` : ''}
-      <div><div class="kick">PAYMENT</div><p>${esc(p.kind === 'commercial' && s.paymentTermsCommercial ? s.paymentTermsCommercial : s.paymentTerms)}</p>
-        <div class="kick">WARRANTY</div><p>${esc(s.warranty)}</p>
-        <div class="kick">VALIDITY</div><p>This proposal is valid through ${esc(longDate(valid))}. Changes to the scope after acceptance are priced as a written change order before the work is done.</p></div>
+    ${excl.length ? `<div class="subk kick">NOT INCLUDED</div><div class="bullets excl">${excl.map(bullet).join('')}</div>` : ''}
+    <div class="terms3">
+      <div><div class="kick">PAYMENT</div><p>${esc(p.kind === 'commercial' && s.paymentTermsCommercial ? s.paymentTermsCommercial : s.paymentTerms)}</p></div>
+      <div><div class="kick">WARRANTY</div><p>${esc(s.warranty)}</p></div>
+      <div><div class="kick">VALIDITY</div><p>This proposal is valid through ${esc(longDate(valid))}. Changes to the scope after acceptance are priced as a written change order before the work is done.</p></div>
     </div>
+    <div class="accblock">
     ${section('04', 'ACCEPTANCE', 'Let’s get it scheduled')}
-    <p class="acc">By signing below, the customer accepts this proposal for ${money(c.total)}, including the scope, exclusions, and terms above, and authorizes Empire Electric &amp; Integrated Technologies to schedule the work.</p>
+    <p class="acc">By signing below, the customer accepts this proposal for ${money(c.total)}, including the scope, exclusions, and terms above, and authorizes Empire Electric &amp; Integrated Technologies to schedule the work.${c.options.length ? ' Optional add-ons are not included unless added in writing.' : ''}</p>
     <div class="sigs">
       <div class="sig">${sg ? `<img src="${sg.signature}" alt="">` : ''}<div class="ln"></div><div class="cap">Customer signature${sg ? ' · ' + esc(sg.name) : cust.name ? ' · ' + esc(cust.name) : ''}</div></div>
       <div class="sig"><div class="dv">${sg ? esc(shortDate(sg.date)) : ''}</div><div class="ln"></div><div class="cap">Date</div></div>
@@ -195,10 +215,122 @@ export function renderProposalHTML(input, a) {
       <div class="sig"><div class="dv">${p.sentDate ? esc(shortDate(p.sentDate)) : ''}</div><div class="ln"></div><div class="cap">Date</div></div>
     </div>
     ${sg ? `<div class="audit">Accepted electronically by ${esc(sg.name)}${sg.email ? ' (' + esc(sg.email) + ')' : ''} on ${esc(sg.atText || longDate(sg.date))}${sg.ip ? ', IP ' + esc(sg.ip) : ''}, through Empire Hub.${sg.jobNumber ? ' Job ' + esc(sg.jobNumber) + '.' : ''}</div>` : ''}
+    </div>
     <div class="grow"></div>${footer(n, T, p)}</section>`);
 
   const T = pages.length;
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(p.number ? p.number + ' · ' : '')}${esc(p.title || 'Proposal')}</title><style>${css(a)}</style></head><body>${pages.map((f, i) => f(i + 1, T)).join('')}</body></html>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(p.number ? p.number + ' · ' : '')}${esc(p.title || 'Proposal')}</title><style>${css(a)}</style></head><body>${pages.map((f, i) => f(i + 1, T)).join('')}<script>(${paginateProposal.toString()})(document)</script></body></html>`;
+}
+
+// ---------- pagination ----------
+// Pages are fixed Letter size, so text that doesn't fit used to be cut off. This measures each page in the
+// browser and moves whatever doesn't fit to a continuation page (same header band and footer), splitting
+// bullet lists, tables, and note boxes row by row. Runs once per document, after the fonts load.
+// Must stay self-contained: it's also inlined into the HTML as a script for the PDF service.
+export function paginateProposal(doc) {
+  if (!doc || !doc.body || doc.body.getAttribute('data-paged')) return Promise.resolve();
+  const run = () => {
+    if (doc.body.getAttribute('data-paged')) return;
+    doc.body.setAttribute('data-paged', '1');
+    const FIXED = ['band', 'grow', 'foot', 'hero', 'trio'];
+    const isFixed = (el) => FIXED.some((c) => el.classList.contains(c));
+    const fits = (page) => {
+      const foot = page.querySelector(':scope > .foot');
+      if (!foot) return true;
+      const limit = foot.getBoundingClientRect().top - 6;
+      for (const el of page.children) {
+        if (el === foot || el.classList.contains('grow')) continue;
+        if (el.getBoundingClientRect().bottom > limit + 0.5) return false;
+      }
+      return page.scrollHeight <= page.clientHeight + 1;
+    };
+    const content = (page) => [...page.children].filter((el) => !isFixed(el));
+    const newPage = (after) => {
+      const pg = doc.createElement('section');
+      pg.className = 'page';
+      const band = doc.querySelector('.page > .band');
+      if (band) pg.appendChild(band.cloneNode(true));
+      const grow = doc.createElement('div'); grow.className = 'grow'; pg.appendChild(grow);
+      pg.appendChild(after.querySelector(':scope > .foot').cloneNode(true));
+      after.after(pg);
+      return pg;
+    };
+    // Put a block at the top of the next page's content area.
+    const toNext = (page, el, next) => {
+      const first = content(next)[0] || next.querySelector(':scope > .grow');
+      next.insertBefore(el, first);
+    };
+    // Try to split a block: move its last part into a copy on the next page. Returns true if anything moved.
+    const split = (el, next) => {
+      let box, items;
+      if (el.matches('table')) { box = el.querySelector('tbody'); items = [...box.children]; }
+      else if (el.matches('.bullets, .note')) { box = el; items = [...el.children]; }
+      else return false;
+      if (items.length < 2) return false;
+      let copy = next.__splitOf === el ? next.__splitCopy : null;
+      if (!copy) {
+        copy = el.cloneNode(true);
+        const cbox = copy.matches('table') ? copy.querySelector('tbody') : copy;
+        cbox.innerHTML = '';
+        copy.classList.add('contd');
+        toNext(null, copy, next);
+        next.__splitOf = el; next.__splitCopy = copy;
+      }
+      const cbox = copy.matches('table') ? copy.querySelector('tbody') : copy;
+      const last = items[items.length - 1];
+      cbox.insertBefore(last, cbox.firstChild);
+      return true;
+    };
+    let guard = 0;
+    for (let i = 0; i < doc.querySelectorAll('.page').length && guard < 400; i++) {
+      const page = doc.querySelectorAll('.page')[i];
+      if (page.classList.contains('cover')) {
+        // Cover: shrink the title, then the overview text, then move overview paragraphs to page 2.
+        const hero = page.querySelector('.hero'), h1 = hero.querySelector('h1');
+        const heroFull = () => { const last = hero.querySelector('.sub') || h1; return last.getBoundingClientRect().bottom > hero.getBoundingClientRect().bottom - 30; };
+        for (let fs = parseFloat(getComputedStyle(h1).fontSize); heroFull() && fs > 26; fs -= 2) h1.style.fontSize = fs - 2 + 'px';
+        const sub = hero.querySelector('.sub');
+        for (let fs = 16; sub && heroFull() && fs > 13; fs -= 1) sub.style.fontSize = fs - 1 + 'px';
+        const ov = page.querySelector('.ov');
+        for (let fs = 14.5; !fits(page) && fs > 12.5; fs -= 0.5) ov.style.fontSize = fs - 0.5 + 'px', ov.querySelectorAll('p').forEach((x) => (x.style.fontSize = fs - 0.5 + 'px'));
+        if (!fits(page) && ov) {
+          const next = newPage(page);
+          next.classList.add('ovpage');
+          const holder = doc.createElement('div'); holder.className = 'ov cont';
+          holder.innerHTML = '<div class="kick">PROJECT OVERVIEW (CONTINUED)</div>';
+          toNext(page, holder, next);
+          while (!fits(page) && ov.children.length > 2 && guard++ < 400) holder.insertBefore(ov.lastElementChild, holder.children[1] || null);
+        }
+        continue;
+      }
+      let next = null;
+      while (!fits(page) && guard++ < 400) {
+        const blocks = content(page);
+        if (!blocks.length) break;
+        next = next || newPage(page);
+        let last = blocks[blocks.length - 1];
+        const heading = (el) => el.classList.contains('sec') || el.classList.contains('subk');
+        // A heading stays with what follows it.
+        if (heading(last) && blocks.length > 1) { toNext(page, last, next); continue; }
+        // Split a list, table or note box row by row, but keep at least two rows with its heading.
+        const rows = (el) => el.matches('table') ? el.querySelector('tbody').children.length : el.children.length;
+        if (last.matches('table, .bullets, .note') && rows(last) > 2 && split(last, next)) continue;
+        if (blocks.length === 1) break; // one block that can't be split: leave it (better clipped than lost)
+        if (next.__splitOf === last) {
+          // Already split onto the next page: merge what's left into that copy instead of making a second box.
+          const copy = next.__splitCopy, cbox = copy.matches('table') ? copy.querySelector('tbody') : copy, box = last.matches('table') ? last.querySelector('tbody') : last;
+          [...box.children].reverse().forEach((r) => cbox.insertBefore(r, cbox.firstChild));
+          copy.classList.remove('contd'); last.replaceWith(copy); toNext(page, copy, next);
+        } else toNext(page, last, next);
+        // A heading left at the bottom goes too.
+        const b2 = content(page);
+        if (b2.length && heading(b2[b2.length - 1])) toNext(page, b2[b2.length - 1], next);
+      }
+    }
+    const pages = doc.querySelectorAll('.page');
+    pages.forEach((pg, i) => { pg.querySelectorAll('.pn').forEach((x) => (x.textContent = String(i + 1))); pg.querySelectorAll('.pt').forEach((x) => (x.textContent = String(pages.length))); });
+  };
+  return doc.fonts && doc.fonts.ready ? doc.fonts.ready.then(run, run) : Promise.resolve(run());
 }
 
 export function previewProposalHTML(html) {
@@ -219,10 +351,12 @@ body{font-family:Inter,Arial,Helvetica,sans-serif;color:${INK};-webkit-print-col
 .kick.light{color:${G}}
 .slashes{position:absolute;right:0;top:0}.s1{fill:${G};opacity:.9}.s2{fill:${G};opacity:.45}.s3{fill:${G};opacity:.2}
 .cover{padding:0 0 40px}
-.hero{position:relative;height:400px;background:${INK};border-bottom:8px solid ${G};padding:40px 56px 44px;display:flex;flex-direction:column;overflow:hidden}
-.herologo{position:relative;width:210px;height:auto}
-.hero h1{position:relative;margin:14px 0 0;font-size:44px;line-height:1.08;font-weight:800;letter-spacing:-.02em;color:#fff;max-width:560px}
-.hero .sub{position:relative;margin:16px 0 0;font-size:17px;line-height:1.5;color:#c9c8c2;max-width:520px}
+.hero{position:relative;height:400px;flex-shrink:0;background:${INK};border-bottom:8px solid ${G};padding:40px 56px 44px;display:flex;flex-direction:column;overflow:hidden}
+.herologo{position:relative;width:190px;height:auto;flex-shrink:0}
+.hero .grow{min-height:14px}
+.hero h1{position:relative;margin:14px 0 0;font-size:44px;line-height:1.08;font-weight:800;letter-spacing:-.02em;color:#fff;max-width:560px;overflow-wrap:anywhere}
+.hero h1.l{font-size:38px}.hero h1.xl{font-size:32px}
+.hero .sub{position:relative;margin:12px 0 0;font-size:16px;line-height:1.45;color:#c9c8c2;max-width:540px}
 .hero .kick{position:relative;letter-spacing:.28em}
 .trio{padding:36px 56px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
 .trio>div{display:flex;flex-direction:column;gap:8px;padding-top:14px;border-top:3px solid ${G}}
@@ -256,9 +390,14 @@ body{font-family:Inter,Arial,Helvetica,sans-serif;color:${INK};-webkit-print-col
 .tbl .green{color:${GD};font-weight:700}
 .tbl tr.tot td{border-top:3px solid ${G};background:#f6f7f4;padding:16px;font-size:16px;font-weight:800}
 .tbl tr.tot td.r{font-size:22px;color:${GD}}
+.tbl.opt{margin-top:18px}.tbl.opt th{background:#4a4944}.tbl.opt td.r{color:${GD};font-weight:700}
+.ov.cont{margin-top:30px}.ov.cont p{font-size:14.5px;line-height:1.6;margin:0 0 10px;color:#34332e}
 .note{margin-top:18px;background:#f6f7f4;border-top:3px solid ${G};padding:12px 20px;font-size:13px;line-height:1.6;color:#34332e}
 .note p{margin:0 0 4px}
-.terms{margin-top:14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+.subk{margin-top:18px}
+.bullets.excl{margin-top:10px;row-gap:6px}
+.terms3{margin-top:22px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.terms3 p{margin:6px 0 0;font-size:12.5px;line-height:1.55;color:#34332e}
 .terms p{margin:6px 0 14px;font-size:13px;line-height:1.55;color:#34332e}
 .terms .kick{margin-bottom:8px}
 .acc{margin:14px 0 0;font-size:13.5px;line-height:1.6;color:#34332e}

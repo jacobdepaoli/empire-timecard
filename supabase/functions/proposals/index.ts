@@ -194,6 +194,7 @@ const PROPOSAL_TOOL = {
         items: {
           type: "object", properties: {
             name: { type: "string" },
+            option: { type: "boolean", description: "true for an optional add-on / alternate: priced on the proposal but NOT in the total" },
             lines: {
               type: "array", items: {
                 type: "object", properties: {
@@ -238,6 +239,7 @@ How pricing works (the server does all math; you only choose items and quantitie
 
 Writing:
 - Customer-facing text is plain, confident, specific, and short. No hype. Group lines into clear customer-facing groups (e.g. "Kitchen lighting (6 recessed)").
+- Optional add-ons or alternates go in their own group with option: true (name it plainly, e.g. "LED display cabinet lighting"). They print as optional add-ons and are not in the total, so don't describe them as included.
 - List real exclusions (drywall finish/paint, fixtures by others, utility fees, unforeseen code corrections, etc.).
 - Put every guess in assumptions and anything that changes price in questions. If the request lacks the information to price a part, price a reasonable allowance and say so in notes and assumptions.
 - When revising, apply the team's instruction exactly and keep everything else unless it conflicts.
@@ -306,6 +308,7 @@ async function runDraft(id: string, me: any, instruction: string, opts: { autoSu
     const itemMap = new Map((items || []).map((i: any) => [String(i.sku).toUpperCase(), i]))
     const groups = (out.groups || []).map((g: any) => ({
       name: String(g.name || "").slice(0, 90),
+      ...(g.option ? { option: true } : {}),
       lines: (g.lines || []).map((l: any) => {
         const base = { type: l.type, desc: String(l.desc || ""), qty: Number(l.qty) || 0, unit: l.unit || "" }
         if (l.type === "labor") {

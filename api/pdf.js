@@ -40,6 +40,8 @@ module.exports = async (req, res) => {
     const page = await browser.newPage()
     await page.setContent(html, { waitUntil: "networkidle0", timeout: 30000 })
     await page.evaluate(() => document.fonts.ready)
+    // Proposals measure and paginate themselves once fonts load (paginateProposal); wait for that to finish.
+    await page.waitForFunction(() => !document.querySelector(".page") || !document.querySelector("script") || document.body.getAttribute("data-paged"), { timeout: 8000 }).catch(() => {})
     const pdf = await page.pdf({ printBackground: true, preferCSSPageSize: true, width: "8.5in", height: "11in" })
     res.setHeader("Content-Type", "application/pdf")
     res.setHeader("Cache-Control", "no-store")
