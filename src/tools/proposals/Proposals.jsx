@@ -335,18 +335,26 @@ function Editor({ user, id }) {
     const list = [...(files || [])]
     if (!list.length) return
     setErr(""); setMsg("")
-    let added = 0
+    let added = 0; const placedIn = []
     for (const [i, file] of list.entries()) {
       if (file.size > 15 * 1024 * 1024) { setErr(`${file.name} is over 15 MB.`); continue }
       setAttaching(`Uploading ${list.length > 1 ? `${i + 1} of ${list.length}` : file.name}…`)
       const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file) })
       const r = await callProposals({ action: "add_attachment", id, filename: file.name, type: file.type, data })
       if (r.error) { setErr(r.error); break }
-      added++
+      added++; placedIn.push(r.attachment?.group || "General")
     }
     setAttaching("")
-    if (added) { setMsg(`${added} file${added === 1 ? "" : "s"} attached.`); await load() }
+    if (added) { setMsg(`${added} file${added === 1 ? "" : "s"} attached, filed under ${[...new Set(placedIn)].join(", ")}. Change the section below if that's wrong.`); await load() }
   }
+  // Signed links so attached photos show in the preview, under their section.
+  const [attUrls, setAttUrls] = useState({})
+  const attKey = (p?.attachments || []).map((a) => a.path).join("|")
+  useEffect(() => {
+    const paths = (p?.attachments || []).filter((a) => /^image\/(png|jpe?g|gif|webp)$/i.test(a.type || "")).map((a) => a.path)
+    if (!paths.length) return setAttUrls({})
+    supabase.storage.from("proposals").createSignedUrls(paths, 3600).then(({ data }) => setAttUrls(Object.fromEntries((data || []).filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]))))
+  }, [attKey])
   const sizeText = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`
   const openPdf = async (path) => {
     const { data } = await supabase.storage.from("proposals").createSignedUrl(path, 300)
@@ -360,7 +368,8 @@ function Editor({ user, id }) {
     number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc, preparedBy: p.prepared_by,
     difficulty: p.difficulty, overview: clean(p.overview), scope: clean(p.scope), groups: p.groups, notes: clean(p.notes), exclusions: clean(p.exclusions),
     discount: p.discount, settings: tplSettings, date: p.sent_date || undefined, sentDate: p.sent_date, validUntil: p.valid_until,
-  }, proposalAssets(location.origin, sigs)) : "", [p, settings, sigs])
+    attachments: (p.attachments || []).filter((a) => a.customer !== false).map((a) => ({ ...a, url: attUrls[a.path] || "" })),
+  }, proposalAssets(location.origin, sigs)) : "", [p, settings, sigs, attUrls])
 
   if (err && !p) return <div style={s.alert("error")}>{err}</div>
   if (!p || !settings) return <div style={{ color: MUTED, padding: 20 }}>Loading…</div>
@@ -510,12 +519,16 @@ function Editor({ user, id }) {
           )}
 
           <Section title="Attachments" right={<span style={{ fontSize: 12, color: MUTED }}>{(p.attachments || []).length || ""}</span>}>
-            <div style={{ fontSize: 13, color: MUTED, marginBottom: 10, lineHeight: 1.5 }}>Plans, photos, spec sheets, cut sheets. Files marked "Customer" go out with the proposal email and can be downloaded from the accept page. Unchecked files stay internal.</div>
+            <div style={{ fontSize: 13, color: MUTED, marginBottom: 10, lineHeight: 1.5 }}>Plans, photos, spec sheets, cut sheets. Each file is filed under the price section it belongs to (picked automatically; change it here). Customer photos print in the proposal under that section, and customer files go with the email and the accept page. Unchecked files stay internal. The estimator reads them when drafting.</div>
             {(p.attachments || []).map((a) => (
               <div key={a.path} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "7px 0", borderTop: `1px solid ${BORDER}` }}>
                 <span style={s.badge(GD, GSOFT)}>{(a.name.split(".").pop() || "file").slice(0, 4).toUpperCase()}</span>
                 <button style={{ ...s.btnGhost, padding: 0, fontSize: 13, fontWeight: 600, color: INK, flex: 1, minWidth: 0, textAlign: "left", overflowWrap: "anywhere" }} title="Open" onClick={() => openPdf(a.path)}>{a.name}</button>
                 <span style={{ fontSize: 11, color: FAINT }}>{sizeText(a.size)}</span>
+                {!uploaded && <select style={{ ...s.input, width: "auto", maxWidth: 200, padding: "3px 6px", fontSize: 12 }} title="Section of the proposal this file belongs to" disabled={!attachOpen || !!busy} value={(p.groups || []).some((g) => g.name === a.group) ? a.group : ""}
+                  onChange={(e) => act("set_attachment", { path: a.path, group: e.target.value }, e.target.value ? `Filed under ${e.target.value}.` : "Filed under General.")}>
+                  <option value="">General</option>{(p.groups || []).map((g, gi) => <option key={gi} value={g.name}>{g.name}</option>)}
+                </select>}
                 <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: a.customer !== false ? GD : MUTED, cursor: attachOpen ? "pointer" : "default" }}>
                   <input type="checkbox" checked={a.customer !== false} disabled={!attachOpen || !!busy} style={{ accentColor: G }} onChange={(e) => act("set_attachment", { path: a.path, customer: e.target.checked }, e.target.checked ? "Will be sent to the customer." : "Kept internal.")} />Customer
                 </label>

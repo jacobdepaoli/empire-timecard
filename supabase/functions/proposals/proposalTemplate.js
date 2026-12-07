@@ -123,7 +123,25 @@ function band(a, label) {
   return `<div class="band">${SLASHES_SMALL}<img src="${a.logo}" alt="Empire Electric" class="bandlogo"><div class="bandlabel">${esc(label)}</div></div>`;
 }
 const bullet = (t) => `<div class="b"><i></i><span>${esc(t)}</span></div>`;
-const section = (num, kicker, title) => `<div class="sec"><div class="kick">${num} · ${kicker}</div><h2>${title}</h2></div>`;
+const section = (num, kicker, title) => `<div class="sec"><div class="kick">${String(num).padStart(2, '0')} · ${kicker}</div><h2>${title}</h2></div>`;
+const IMAGE_TYPES = /^image\/(png|jpe?g|gif|webp)$/i;
+// Attachments shown in the proposal: customer files only. Images print inline, other files are listed by name.
+// Each one belongs to a price group (by name) or to the general list.
+function placedAttachments(list, c, p) {
+  const names = (p.groups || []).map((g) => String(g.name || ''));
+  const out = new Map();
+  for (const a of list || []) {
+    if (!a || a.customer === false) continue;
+    const gi = a.group ? names.indexOf(String(a.group)) : -1;
+    const key = gi >= 0 ? gi : -1;
+    if (!out.has(key)) out.set(key, []);
+    out.get(key).push({ ...a, image: IMAGE_TYPES.test(String(a.type || '')) && !!a.url });
+  }
+  // Price groups in proposal order, then general.
+  return [...out.entries()].sort((x, y) => (x[0] < 0) - (y[0] < 0) || x[0] - y[0]).map(([gi, files]) => ({
+    gi, files, title: gi < 0 ? 'General' : (c.groups[gi]?.option ? optionName(p.groups[gi]) : String(p.groups[gi].name || '')), option: gi >= 0 && !!c.groups[gi]?.option,
+  }));
+}
 
 // ---------- main ----------
 export function renderProposalHTML(input, a) {
@@ -144,9 +162,6 @@ export function renderProposalHTML(input, a) {
     .filter(Boolean).map((x, i) => i === 0 ? `<strong>${esc(x)}</strong>` : esc(x)).join('<br>');
   const siteBlock = [site.address, [site.city, [site.state, site.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).map(esc).join('<br>');
 
-  // Split long scope/price lists over extra pages so nothing overflows.
-  // Scope and price share a page when short; paginateProposal() moves anything that still doesn't fit.
-  const bothFit = scope.length <= 10 && c.groups.length <= 8 && notes.length <= 2;
   const pages = [];
 
   // Page 1: cover
@@ -177,28 +192,33 @@ export function renderProposalHTML(input, a) {
     </div>
     <div class="grow"></div>${footer(n, T, p)}</section>`);
 
-  const scopeHTML = `${section('01', 'SCOPE OF WORK', 'What’s included')}<div class="bullets">${scope.map(bullet).join('')}</div>`;
-  const priceHTML = `${section('02', 'INVESTMENT', 'Price breakdown')}
+  // Reference photos and documents, placed under the price group they belong to.
+  const refs = placedAttachments(p.attachments, c, p);
+  const refFor = (gi) => refs.some((r) => r.gi === gi) ? `<span class="seeref" data-ref="ref-${gi}"> · see photos</span>` : '';
+  const scopeHTML = `${section(1, 'SCOPE OF WORK', 'What’s included')}<div class="bullets">${scope.map(bullet).join('')}</div>`;
+  const priceHTML = `${section(2, 'INVESTMENT', 'Price breakdown')}
     <table class="tbl"><thead><tr><th>INCLUDED SCOPE</th><th class="r">PRICE</th></tr></thead><tbody>
-    ${c.groups.filter((g) => !g.option).map((g, i) => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(g.name)}</td><td class="r">${money(g.total)}</td></tr>`).join('')}
+    ${c.groups.map((g, gi) => [g, gi]).filter(([g]) => !g.option).map(([g, gi], i) => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(g.name)}${refFor(gi)}</td><td class="r">${money(g.total)}</td></tr>`).join('')}
     ${c.discount ? `<tr class="sub"><td>Subtotal</td><td class="r">${money(c.subtotal)}</td></tr><tr><td class="green">${esc(p.discount?.label || 'Discount')}</td><td class="r green">−${money(c.discount)}</td></tr>` : ''}
     <tr class="tot"><td>Total installed price</td><td class="r">${money(c.total)}</td></tr></tbody></table>
     ${c.options.length ? `<table class="tbl opt"><thead><tr><th>OPTIONAL ADD-ONS (NOT IN THE TOTAL)</th><th class="r">ADD</th></tr></thead><tbody>
-    ${c.options.map((g, i) => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(g.name)}</td><td class="r">+${money(g.total)}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${c.groups.map((g, gi) => [g, gi]).filter(([g]) => g.option).map(([, gi], i) => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(optionName(p.groups[gi]))}${refFor(gi)}</td><td class="r">+${money(c.groups[gi].total)}</td></tr>`).join('')}</tbody></table>` : ''}
     ${notes.length ? `<div class="note">${notes.map((t) => `<p>${esc(t)}</p>`).join('')}</div>` : ''}`;
 
-  if (bothFit) {
-    pages.push((n, T) => `<section class="page">${band(a, label)}${scopeHTML}${priceHTML}<div class="grow"></div>${footer(n, T, p)}</section>`);
-  } else {
-    pages.push((n, T) => `<section class="page">${band(a, label)}${scopeHTML}<div class="grow"></div>${footer(n, T, p)}</section>`);
-    pages.push((n, T) => `<section class="page">${band(a, label)}${priceHTML}<div class="grow"></div>${footer(n, T, p)}</section>`);
-  }
+  const refHTML = refs.length ? `${section(3, 'REFERENCE', 'Photos and documents')}
+    ${refs.map((r) => `<div class="subk kick" id="ref-${r.gi}">${esc(r.title.toUpperCase())}${r.option ? ' · OPTIONAL ADD-ON' : ''}</div>
+    ${r.files.map((f) => f.image
+      ? `<figure class="fig"><img src="${esc(f.url)}" alt=""><figcaption>${esc(f.caption || f.name)}</figcaption></figure>`
+      : `<div class="attline"><i></i><span><b>${esc(f.name)}</b>${f.caption ? ' · ' + esc(f.caption) : ''} <em>(attached to the proposal email)</em></span></div>`).join('')}`).join('')}` : '';
 
-  // Last page: terms + acceptance
+  // Everything after the cover flows as one document; paginateProposal() breaks it into pages where they're full.
   // Jacob signs for the company on every proposal (he gives final approval on all of them).
   const signer = a.signatures?.jacob;
-  pages.push((n, T) => `<section class="page">${band(a, label)}
-    ${section('03', 'TERMS', 'Details and exclusions')}
+  pages.push((n, T) => `<section class="page flow">${band(a, label)}
+    ${scopeHTML}
+    ${priceHTML}
+    ${refHTML}
+    ${section(refs.length ? 4 : 3, 'TERMS', 'Details and exclusions')}
     ${excl.length ? `<div class="subk kick">NOT INCLUDED</div><div class="bullets excl">${excl.map(bullet).join('')}</div>` : ''}
     <div class="terms3">
       <div><div class="kick">PAYMENT</div><p>${esc(p.kind === 'commercial' && s.paymentTermsCommercial ? s.paymentTermsCommercial : s.paymentTerms)}</p></div>
@@ -206,7 +226,7 @@ export function renderProposalHTML(input, a) {
       <div><div class="kick">VALIDITY</div><p>This proposal is valid through ${esc(longDate(valid))}. Changes to the scope after acceptance are priced as a written change order before the work is done.</p></div>
     </div>
     <div class="accblock">
-    ${section('04', 'ACCEPTANCE', 'Let’s get it scheduled')}
+    ${section(refs.length ? 5 : 4, 'ACCEPTANCE', 'Let’s get it scheduled')}
     <p class="acc">By signing below, the customer accepts this proposal for ${money(c.total)}, including the scope, exclusions, and terms above, and authorizes Empire Electric &amp; Integrated Technologies to schedule the work.${c.options.length ? ' Optional add-ons are not included unless added in writing.' : ''}</p>
     <div class="sigs">
       <div class="sig">${sg ? `<img src="${sg.signature}" alt="">` : ''}<div class="ln"></div><div class="cap">Customer signature${sg ? ' · ' + esc(sg.name) : cust.name ? ' · ' + esc(cust.name) : ''}</div></div>
@@ -328,9 +348,17 @@ export function paginateProposal(doc) {
       }
     }
     const pages = doc.querySelectorAll('.page');
+    // "see photos" in the price table points to the page the photos landed on.
+    const pageOf = (el) => [...pages].indexOf(el.closest('.page')) + 1;
+    doc.querySelectorAll('.seeref').forEach((s) => { const target = doc.getElementById(s.getAttribute('data-ref')); if (target) s.textContent = ` · see photos, page ${pageOf(target)}`; });
     pages.forEach((pg, i) => { pg.querySelectorAll('.pn').forEach((x) => (x.textContent = String(i + 1))); pg.querySelectorAll('.pt').forEach((x) => (x.textContent = String(pages.length))); });
   };
-  return doc.fonts && doc.fonts.ready ? doc.fonts.ready.then(run, run) : Promise.resolve(run());
+  // Measure only after the real font and every image have loaded; measuring with a fallback font and
+  // then swapping to Inter is what used to leave text cut off at the bottom of a page.
+  const fonts = doc.fonts ? Promise.all(['400', '600', '700', '800'].map((w) => doc.fonts.load(`${w} 16px Inter`).catch(() => null))).then(() => doc.fonts.ready) : Promise.resolve();
+  const images = Promise.all([...doc.images].map((im) => im.complete ? null : new Promise((r) => { im.addEventListener('load', r, { once: true }); im.addEventListener('error', r, { once: true }); })));
+  const timeout = new Promise((r) => setTimeout(r, 10000));
+  return Promise.race([Promise.all([fonts, images]), timeout]).then(run, run);
 }
 
 export function previewProposalHTML(html) {
@@ -395,6 +423,13 @@ body{font-family:Inter,Arial,Helvetica,sans-serif;color:${INK};-webkit-print-col
 .note{margin-top:18px;background:#f6f7f4;border-top:3px solid ${G};padding:12px 20px;font-size:13px;line-height:1.6;color:#34332e}
 .note p{margin:0 0 4px}
 .subk{margin-top:18px}
+.seeref{font-size:12px;color:#2f7d33;font-weight:600;white-space:nowrap}
+.fig{margin:10px 0 4px;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.fig img{max-width:100%;max-height:430px;object-fit:contain;border:1px solid #dadcd6}
+.fig figcaption{font-size:12px;color:#6e6c66;line-height:1.4}
+.attline{display:flex;gap:12px;align-items:flex-start;font-size:13px;line-height:1.5;color:#34332e;margin-top:8px}
+.attline i{width:10px;height:10px;background:#4aa04a;margin-top:5px;flex-shrink:0;transform:skewX(-18deg)}
+.attline em{color:#6e6c66;font-style:normal}
 .bullets.excl{margin-top:10px;row-gap:6px}
 .terms3{margin-top:22px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
 .terms3 p{margin:6px 0 0;font-size:12.5px;line-height:1.55;color:#34332e}

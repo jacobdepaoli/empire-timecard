@@ -13,8 +13,10 @@
 //   save_ai_key { key }             Jacob only
 //   upload_pdf { id, filename, data } a proposal PDF built outside the hub (source "upload"); sent as-is, signed on an added page
 //   remove_upload { id }
-//   add_attachment { id, filename, type, data } · remove_attachment { id, path } · set_attachment { id, path, customer }
-//                                   extra files (plans, photos, spec sheets); customer ones go with the proposal email and accept page
+//   add_attachment { id, filename, type, data } · remove_attachment { id, path } · set_attachment { id, path, customer?, group?, caption? }
+//                                   plans, photos, spec sheets. Each is placed under the price group it belongs to (picked by
+//                                   Claude from the file and the group names; editable). Customer images print in the proposal's
+//                                   Reference section; customer files also go with the email and the accept page. The estimator sees them.
 // Public (no login):
 //   public_get { token } · public_accept { token, name, signature, consent } · public_decline { token, reason }
 //
@@ -75,7 +77,7 @@ function templateInput(p: any, s: any, extra: Record<string, unknown> = {}) {
     number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc,
     preparedBy: p.prepared_by, difficulty: p.difficulty, overview: p.overview, scope: p.scope, groups: p.groups, notes: p.notes,
     exclusions: p.exclusions, discount: p.discount, settings: p.settings || settingsForTemplate(s),
-    date: p.sent_date || pacificToday(), sentDate: p.sent_date, validUntil: p.valid_until, ...extra,
+    date: p.sent_date || pacificToday(), sentDate: p.sent_date, validUntil: p.valid_until, attachments: p.__att || [], ...extra,
   }
 }
 async function signatures() {
@@ -114,6 +116,57 @@ async function attachmentFiles(p: any, room: number) {
     catch { skipped++ }
   }
   return { files: out, skipped }
+}
+const IMAGE_RE = /^image\/(png|jpe?g|gif|webp)$/i
+// Attachments for the template, with signed URLs for the images that print in the proposal.
+async function attachList(p: any, seconds = 60 * 60 * 24 * 7) {
+  return await Promise.all(forCustomer(p).map(async (a: any) => ({
+    name: a.name, type: a.type, customer: true, group: a.group || "", caption: a.caption || "",
+    url: IMAGE_RE.test(a.type || "") ? (await db.storage.from("proposals").createSignedUrl(a.path, seconds)).data?.signedUrl || "" : "",
+  })))
+}
+// Claude content blocks for the estimator and for placing an attachment (images and PDFs it can read).
+function fileBlock(type: string, bytes: Uint8Array) {
+  if (IMAGE_RE.test(type) && bytes.length <= 4_500_000) return { type: "image", source: { type: "base64", media_type: type.toLowerCase().replace("jpg", "jpeg"), data: b64(bytes) } }
+  if (/pdf/i.test(type) && bytes.length <= 12_000_000) return { type: "document", source: { type: "base64", media_type: "application/pdf", data: b64(bytes) } }
+  return null
+}
+// Which price group does a new attachment belong to? Claude looks at the file and the group names;
+// without a key or on any error, fall back to matching words in the file name.
+async function placeAttachment(p: any, name: string, type: string, bytes: Uint8Array) {
+  const groups = (p.groups || []).map((g: any) => String(g.name || "")).filter(Boolean)
+  const byName = () => {
+    const words = name.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2)
+    let best = "", score = 0
+    for (const g of groups) { const s = words.filter((w) => g.toLowerCase().includes(w)).length; if (s > score) { score = s; best = g } }
+    return { group: best, caption: "" }
+  }
+  if (!groups.length) return { group: "", caption: "" }
+  const key = await getSecret("anthropic_api_key")
+  if (!key) return byName()
+  try {
+    const block = fileBlock(type, bytes)
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST", headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "claude-haiku-5-5", max_tokens: 400,
+        tools: [{ name: "place", description: "Say which price group of the proposal this file supports.", input_schema: { type: "object", properties: {
+          group: { type: "string", enum: [...groups, "General"], description: "The price group this file shows or documents, or General if it covers the whole job or none fits" },
+          caption: { type: "string", description: "Short customer-facing caption for the file, under 80 characters, e.g. 'Display cabinet: LED channel under each shelf'" },
+        }, required: ["group", "caption"] } }],
+        tool_choice: { type: "tool", name: "place" },
+        system: "You file attachments (photos, plans, spec sheets) into an electrical contractor's proposal. Pick the one price group the file belongs to.",
+        messages: [{ role: "user", content: [
+          ...(block ? [block] : []),
+          { type: "text", text: `Proposal: ${p.title || ""}\nFile name: ${name}\nPrice groups:\n${groups.map((g: string) => "- " + g).join("\n")}${block ? "" : "\n(The file itself can't be shown; go by its name.)"}` },
+        ] }],
+      }),
+    })
+    const j = await r.json()
+    const out = (j.content || []).find((c: any) => c.type === "tool_use")?.input
+    if (!r.ok || !out) return byName()
+    return { group: out.group === "General" ? "" : groups.includes(out.group) ? out.group : "", caption: String(out.caption || "").slice(0, 120) }
+  } catch { return byName() }
 }
 
 // ─── Gmail ───────────────────────────────────────────────────────────────────
@@ -285,6 +338,13 @@ async function runDraft(id: string, me: any, instruction: string, opts: { autoSu
       instruction ? `Instruction from the team: ${instruction}` : (current ? "Re-check and improve the proposal." : "Write the proposal."),
     ].filter(Boolean).join("\n\n")
 
+    // Photos, plans and spec sheets attached to the proposal (up to 6 the model can read).
+    const files: any[] = []
+    for (const a of (p.attachments || []).slice(0, 12)) {
+      if (files.length >= 6) break
+      try { const blk = fileBlock(a.type || "", await download(a.path)); if (blk) files.push(blk, { type: "text", text: `Attachment above: ${a.name}${a.group ? ` (filed under "${a.group}")` : ""}${a.caption ? `: ${a.caption}` : ""}` }) } catch { /* skip */ }
+    }
+    const fileNote = (p.attachments || []).length ? `\n\nAttachments on this proposal: ${(p.attachments || []).map((a: any) => a.name + (a.group ? ` [${a.group}]` : "")).join("; ")}. Use the ones shown above for counts, sizes and conditions. Keep each attachment's price group name unchanged unless the instruction says otherwise, so the photos stay with their section.` : ""
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
@@ -292,7 +352,7 @@ async function runDraft(id: string, me: any, instruction: string, opts: { autoSu
         model: s.ai_model || "claude-opus-5-5", max_tokens: AI_MAX_TOKENS,
         system: [{ type: "text", text: systemPrompt(s, units || [], items || []), cache_control: { type: "ephemeral" } }],
         tools: [PROPOSAL_TOOL], tool_choice: { type: "auto" },
-        messages: [{ role: "user", content: user + "\n\nReturn the proposal by calling write_proposal with the completed draft." }],
+        messages: [{ role: "user", content: [...files, { type: "text", text: user + fileNote + "\n\nReturn the proposal by calling write_proposal with the completed draft." }] }],
       }),
     })
     const j = await r.json()
@@ -329,6 +389,17 @@ async function runDraft(id: string, me: any, instruction: string, opts: { autoSu
       assumptions: out.assumptions || [], questions: out.questions || [],
     }
     const total = computeProposal({ ...next, settings: settingsForTemplate(s) }).total
+    // If a revision renamed or removed the group an attachment was filed under, file it again.
+    const names = new Set(groups.map((g: any) => g.name))
+    const { data: curAtt } = await db.from("proposals").select("attachments").eq("id", id).single()
+    let attachments = curAtt?.attachments || []
+    if (attachments.some((a: any) => a.group && !names.has(a.group))) {
+      attachments = await Promise.all(attachments.map(async (a: any) => {
+        if (!a.group || names.has(a.group)) return a
+        try { const placed = await placeAttachment({ ...p, ...next }, a.name, a.type || "", await download(a.path)); return { ...a, group: placed.group, caption: a.caption || placed.caption } } catch { return { ...a, group: "" } }
+      }))
+      await db.from("proposals").update({ attachments }).eq("id", id)
+    }
     const log = [...(p.ai_log || [])]
     if (instruction) log.push({ who: me.name, text: instruction, at: new Date().toISOString() })
     log.push({ who: "Estimator", text: out.reply || "Done.", at: new Date().toISOString(), usage: j.usage })
@@ -357,7 +428,7 @@ async function sendProposal(p: any, me: any) {
   const sigs = await signatures()
   const sentDate = pacificToday()
   const settings = settingsForTemplate(s)
-  const row = { ...p, sent_date: sentDate, valid_until: addDaysISO(sentDate, s.valid_days), settings, token: p.token || randomToken() }
+  const row = { ...p, sent_date: sentDate, valid_until: addDaysISO(sentDate, s.valid_days), settings, token: p.token || randomToken(), __att: await attachList(p, 60 * 60) }
   // Uploaded proposals go out exactly as uploaded, at the total typed in the hub.
   const total = p.upload_path ? Math.round(Number(p.total) || 0) : computeProposal({ ...templateInput(row, s) }).total
   const pdf = p.upload_path ? await download(p.upload_path) : await renderPdf(renderProposalHTML(templateInput(row, s), proposalAssets(SITE, sigs)))
@@ -426,7 +497,8 @@ async function staffAction(me: any, s: any, b: any) {
       const type = String(b.type || "").slice(0, 120) || "application/octet-stream"
       const path = `${id}/attachments/${randomToken(6)}-${name.replace(/[^A-Za-z0-9._-]+/g, "_")}`
       await upload(path, bytes, type)
-      const entry = { path, name, size: bytes.length, type, customer: b.customer !== false, by: me.name, at: new Date().toISOString() }
+      const placed = await placeAttachment(p, name, type, bytes)
+      const entry = { path, name, size: bytes.length, type, customer: b.customer !== false, group: placed.group, caption: placed.caption, by: me.name, at: new Date().toISOString() }
       // Re-read so two uploads at once don't overwrite each other.
       const { data: cur } = await db.from("proposals").select("attachments").eq("id", id).single()
       await db.from("proposals").update({ attachments: [...(cur?.attachments || []), entry] }).eq("id", id)
@@ -444,7 +516,11 @@ async function staffAction(me: any, s: any, b: any) {
     case "set_attachment": {
       if (["accepted", "void", "declined"].includes(p.status)) return json({ error: "This proposal is closed." }, 400)
       const path = String(b.path || "")
-      await db.from("proposals").update({ attachments: (p.attachments || []).map((x: any) => x.path === path ? { ...x, customer: !!b.customer } : x) }).eq("id", id)
+      const patch: Record<string, unknown> = {}
+      if ("customer" in b) patch.customer = !!b.customer
+      if ("group" in b) patch.group = String(b.group || "").slice(0, 90)
+      if ("caption" in b) patch.caption = String(b.caption || "").slice(0, 120)
+      await db.from("proposals").update({ attachments: (p.attachments || []).map((x: any) => x.path === path ? { ...x, ...patch } : x) }).eq("id", id)
       return json({ ok: true })
     }
     case "remove_upload": {
@@ -572,6 +648,7 @@ async function publicGet(token: string) {
   const s = await loadSettings(); const sigs = await signatures()
   if (p.status === "sent") { await db.from("proposals").update({ status: "viewed", viewed_at: new Date().toISOString() }).eq("id", p.id); p.status = "viewed" }
   let html = "", pdfUrl = "", viewUrl = ""
+  if (!p.upload_path) p.__att = await attachList(p)
   const signedUrl = async (path: string, dl?: string) => (await db.storage.from("proposals").createSignedUrl(path, 60 * 60 * 24 * 7, dl ? { download: dl } : undefined)).data?.signedUrl || ""
   if (p.upload_path) {
     // Uploaded proposal: the customer reads the PDF itself.
@@ -657,7 +734,7 @@ async function publicAccept(req: Request, b: any) {
     const { jobNumber, job, jobErr } = await createJob(p, acceptedAt, name)
     const sigPath = `${p.id}/customer-signature.png`
     await upload(sigPath, sigBytes, "image/png")
-    const row = { ...p, accepted_at: acceptedAt, accepted_name: name, accepted_ip: ip, job_number: jobNumber }
+    const row = { ...p, accepted_at: acceptedAt, accepted_name: name, accepted_ip: ip, job_number: jobNumber, __att: await attachList(p, 60 * 60) }
     const pdf = p.upload_path
       ? await withAcceptancePage(await download(p.sent_pdf_path || p.upload_path), await renderPdf(acceptanceHTML(row, signedBlock(row, b.signature), sigs)))
       : await renderPdf(renderProposalHTML(templateInput(row, s, { signed: signedBlock(row, b.signature) }), proposalAssets(SITE, sigs)))
