@@ -7,6 +7,7 @@ import { supabase } from "../../supabase.js"
 import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, DANGER, DSOFT, WARN, WSOFT, INK_BG, SURFACE } from "../../theme.js"
 import { Icon, Modal, Avatar } from "../../ui.jsx"
 import { go } from "../../router.js"
+import QuickBooks from "./QuickBooks.jsx"
 
 const BUCKET = "customer-docs"
 const KINDS = { customer: "Customer", gc: "General contractor", vendor: "Vendor / sub" }
@@ -46,7 +47,7 @@ export default function Customers({ user, route }) {
 // ─── List ─────────────────────────────────────────────────────────────────────
 function CustomerList({ user }) {
   const [list, setList] = useState([]); const [docs, setDocs] = useState([]); const [loading, setLoading] = useState(true)
-  const [q, setQ] = useState(""); const [tab, setTab] = useState("all")
+  const [q, setQ] = useState(""); const [tab, setTab] = useState("all"); const [qb, setQb] = useState(false)
   const load = async () => {
     const [c, d] = await Promise.all([
       supabase.from("customers").select("*").order("company").order("name"),
@@ -75,8 +76,12 @@ function CustomerList({ user }) {
     <div>
       <div style={s.pageHeader}>
         <div><div style={s.pageTitle}>Customers</div><div style={s.pageSub}>Customers, GCs, vendors, their contacts, W-9s, and insurance.</div></div>
-        <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 18px", display: "flex", alignItems: "center", gap: 6 }} onClick={() => go("customers/new")}><Icon name="plus" size={15} color="#fff" /> Add</button>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button style={{ ...s.btnSecondary, padding: "10px 14px" }} onClick={() => setQb(true)} title="Import from or export to QuickBooks">QuickBooks</button>
+          <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 18px", display: "flex", alignItems: "center", gap: 6 }} onClick={() => go("customers/new")}><Icon name="plus" size={15} color="#fff" /> Add</button>
+        </div>
       </div>
+      {qb && <QuickBooks list={list} onClose={() => setQb(false)} onDone={() => load()} />}
 
       <OurDocs docs={ours} user={user} onChanged={load} />
 
