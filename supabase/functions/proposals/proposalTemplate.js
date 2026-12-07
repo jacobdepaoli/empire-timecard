@@ -343,8 +343,7 @@ export function paginateProposal(doc) {
           copy.classList.remove('contd'); last.replaceWith(copy); toNext(page, copy, next);
         } else toNext(page, last, next);
         // A heading left at the bottom goes too.
-        const b2 = content(page);
-        if (b2.length && heading(b2[b2.length - 1])) toNext(page, b2[b2.length - 1], next);
+        for (let b2 = content(page); b2.length > 1 && heading(b2[b2.length - 1]); b2 = content(page)) toNext(page, b2[b2.length - 1], next);
       }
     }
     const pages = doc.querySelectorAll('.page');
