@@ -368,7 +368,7 @@ function Editor({ user, id }) {
     number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc, preparedBy: p.prepared_by,
     difficulty: p.difficulty, overview: clean(p.overview), scope: clean(p.scope), groups: p.groups, notes: clean(p.notes), exclusions: clean(p.exclusions),
     discount: p.discount, settings: tplSettings, date: p.sent_date || undefined, sentDate: p.sent_date, validUntil: p.valid_until,
-    attachments: (p.attachments || []).filter((a) => a.customer !== false).map((a) => ({ ...a, url: attUrls[a.path] || "" })),
+    attachments: (p.attachments || []).filter((a) => a.customer !== false).map((a) => ({ ...a, url: attUrls[a.path] || "" })), choice: p.accepted_choice || undefined,
   }, proposalAssets(location.origin, sigs)) : "", [p, settings, sigs, attUrls])
 
   if (err && !p) return <div style={s.alert("error")}>{err}</div>
@@ -436,7 +436,12 @@ function Editor({ user, id }) {
           <b>{p.reply_flag.from_name || p.reply_flag.from} replied and it reads like a yes.</b> {p.reply_flag.summary}
           <div style={{ fontSize: 12, color: INK, background: SURFACE, borderRadius: 8, padding: "8px 10px", margin: "8px 0", whiteSpace: "pre-wrap", maxHeight: 140, overflow: "auto" }}>{p.reply_flag.excerpt}</div>
           <div style={{ display: "flex", gap: 8 }}>
-            {user.is_super && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "8px 16px", fontSize: 13 }} disabled={!!busy} onClick={() => window.confirm("Confirm this proposal is accepted? This creates the job and job number.") && act("confirm_accept", {}, "Accepted. The job was created.")}>Confirm acceptance</button>}
+            {user.is_super && <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "8px 16px", fontSize: 13 }} disabled={!!busy} onClick={() => {
+              const ch = totals.choices
+              let choice = ""
+              if (ch.length) { choice = window.prompt(`Which option did they accept? Type one of: ${ch.map((x) => x.label).join(", ")}`, ch[0].label) || ""; if (!choice) return }
+              if (window.confirm(`Confirm this proposal is accepted${choice ? ` (${choice})` : ""}? This creates the job and job number.`)) act("confirm_accept", { choice }, "Accepted. The job was created.")
+            }}>Confirm acceptance</button>}
             <button style={s.btnSecondary} disabled={!!busy} onClick={() => act("dismiss_flag", {}, "Flag cleared.")}>Not a yes</button>
           </div>
         </div>
@@ -571,15 +576,17 @@ function Editor({ user, id }) {
               <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12, color: MUTED, marginBottom: 12 }}>
                 <span><b style={{ color: INK }}>{totals.hours}</b> labor hrs</span><span>Labor <b style={{ color: INK }}>{money(totals.labor)}</b></span>
                 <span>Material <b style={{ color: INK }}>{money(totals.material)}</b>{margin != null && ` (${margin}% over cost)`}</span><span>Other <b style={{ color: INK }}>{money(totals.other)}</b></span>
-                <span>@ ${tplSettings.laborRate}/hr</span>{totals.options.length > 0 && <span style={{ color: WARN }}>Options <b>+{money(totals.options.reduce((a, o) => a + o.total, 0))}</b> (not in total)</span>}
+                <span>@ ${tplSettings.laborRate}/hr</span>{totals.choices.length > 0 && <span style={{ color: "#1d4ed8" }}>Choose one: {totals.choices.map((x) => <b key={x.label}>{x.label} {money(x.total)} </b>)}</span>}{totals.options.length > 0 && <span style={{ color: WARN }}>Add-ons <b>+{money(totals.options.reduce((a, o) => a + o.total, 0))}</b> (not in total)</span>}
               </div>
               {groups.map((g, gi) => (
                 <div key={gi} style={{ border: `1px solid ${BORDER}`, borderRadius: 10, padding: 10, marginBottom: 10 }}>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
                     <input style={{ ...s.input, fontWeight: 700, flex: 1 }} value={g.name} onChange={(e) => setGroups(groups.map((x, i) => i === gi ? { ...x, name: e.target.value } : x))} />
-                    <label title="Optional add-on: priced on the proposal but not in the total" style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 700, color: totals.groups[gi]?.option ? WARN : MUTED, cursor: "pointer", whiteSpace: "nowrap" }}>
-                      <input type="checkbox" checked={!!totals.groups[gi]?.option} style={{ accentColor: WARN }} onChange={(e) => setGroups(groups.map((x, i) => i !== gi ? x : { ...x, option: e.target.checked, name: e.target.checked ? x.name : String(x.name || "").replace(/^\s*(option(al)?|alt(ernate)?|add[- ]?alt(ernate)?)\s*(#?\s*[A-Z0-9]{1,2})?\s*[:\-\u2013\u2014.)]\s*/i, "") }))} />Option
-                    </label>
+                    <select title="Included: in the price. Option 1/2/3: either/or choices, each with its own total; the customer picks one. Add-on: priced but not in any total." style={{ ...s.input, width: "auto", padding: "4px 6px", fontSize: 12, fontWeight: 700, color: totals.groups[gi]?.option ? WARN : totals.groups[gi]?.choice ? "#1d4ed8" : MUTED }}
+                      value={totals.groups[gi]?.option ? "addon" : (g.choice || totals.groups[gi]?.choice || "")}
+                      onChange={(e) => { const v = e.target.value; setGroups(groups.map((x, i) => i !== gi ? x : { ...x, role: v ? (v === "addon" ? "addon" : "choice") : "included", option: v === "addon", choice: v && v !== "addon" ? v : "", name: String(x.name || "").replace(/^\s*(option(al)?|alt(ernate)?|add[- ]?(on|alt(ernate)?))\s*#?\s*([0-9]{1,2}|[A-Z](?=\s*[:\-\u2013\u2014.)]))?\s*[:\-\u2013\u2014.)]\s*/i, "") })) }}>
+                      <option value="">Included</option>{["Option 1", "Option 2", "Option 3", "Option 4"].map((o) => <option key={o} value={o}>{o} (choose one)</option>)}<option value="addon">Add-on (not in total)</option>
+                    </select>
                     <span style={{ fontWeight: 800, minWidth: 70, textAlign: "right", color: totals.groups[gi]?.option ? WARN : INK }}>{totals.groups[gi]?.option ? "+" : ""}{money(totals.groups[gi]?.total)}</span>
                     {editable && <button style={{ ...s.btnGhost, color: DANGER, padding: "4px 6px" }} title="Remove group" onClick={() => window.confirm("Remove this group?") && setGroups(groups.filter((_, i) => i !== gi))}>✕</button>}
                   </div>
@@ -599,7 +606,7 @@ function Editor({ user, id }) {
                 </div>
               ))}
               {editable && <button style={{ ...s.btnSecondary, fontSize: 12 }} onClick={() => setGroups([...groups, { name: "New group", lines: [] }])}>+ Add group</button>}
-              <div style={{ fontSize: 11, color: FAINT, marginTop: 8, lineHeight: 1.5 }}>Labor: qty × hours each × difficulty × rate. Material: Home Depot price +{tplSettings.depotMarkup}%, or our cost +{tplSettings.costMarkup}%. Orange prices are the estimator's guesses; check them. Groups marked Option show as optional add-ons and are not in the total.</div>
+              <div style={{ fontSize: 11, color: FAINT, marginTop: 8, lineHeight: 1.5 }}>Labor: qty × hours each × difficulty × rate. Material: Home Depot price +{tplSettings.depotMarkup}%, or our cost +{tplSettings.costMarkup}%. Orange prices are the estimator's guesses; check them. Set a group to Option 1 / Option 2 for either/or prices (the customer picks one when signing; Included groups count in every option). Add-on groups are priced but never in a total.</div>
               <Row>
                 <Field label="Discount label" half><In value={p.discount?.label} onChange={(v) => save({ discount: { ...(p.discount || {}), label: v } })} placeholder="e.g. Repeat customer discount" /></Field>
                 <Field label="Discount $" half><In type="number" value={p.discount?.amount} onChange={(v) => save({ discount: { ...(p.discount || {}), amount: Number(v) || 0 } })} /></Field>

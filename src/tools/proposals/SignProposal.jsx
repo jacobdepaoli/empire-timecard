@@ -13,6 +13,7 @@ export default function SignProposal({ token }) {
   const [p, setP] = useState(null); const [err, setErr] = useState(""); const [name, setName] = useState(""); const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false); const [formErr, setFormErr] = useState(""); const [done, setDone] = useState(null)
   const [declining, setDeclining] = useState(false); const [reason, setReason] = useState("")
+  const [choice, setChoice] = useState("")
   const pad = useRef(null)
   const load = async () => { const r = await callProposals({ action: "public_get", token }); if (r.error) setErr(r.error); else { setP(r); setName((n) => n || r.customerName || "") } }
   useEffect(() => { document.title = "Your proposal · Empire Electric"; load() }, [token])
@@ -22,8 +23,9 @@ export default function SignProposal({ token }) {
     if (name.trim().length < 3) return setFormErr("Type your full name.")
     if (!pad.current || pad.current.isEmpty()) return setFormErr("Draw your signature in the box.")
     if (!consent) return setFormErr("Check the box to agree to sign electronically.")
+    if (p.choices?.length && !choice) return setFormErr("Choose which option you're accepting.")
     setBusy(true)
-    const r = await callProposals({ action: "public_accept", token, name, consent, signature: pad.current.toDataURL() })
+    const r = await callProposals({ action: "public_accept", token, name, consent, choice, signature: pad.current.toDataURL() })
     setBusy(false)
     if (r.error) return setFormErr(r.error)
     setDone(r); load()
@@ -45,7 +47,7 @@ export default function SignProposal({ token }) {
     <div style={{ marginBottom: 16 }}>
       <div style={{ fontSize: 12, fontWeight: 800, color: GD, letterSpacing: ".6px" }}>PROPOSAL {p.number}</div>
       <div style={{ fontSize: "clamp(22px,4vw,30px)", fontWeight: 800, color: INK }}>{accepted ? "Thank you! Your proposal is accepted." : declined ? "Proposal declined" : p.title}</div>
-      {!accepted && !declined && <div style={{ color: MUTED, fontSize: 14, marginTop: 4 }}>Total {money(p.total)}. Valid through {longDate(p.validUntil)}. Review it below and accept at the bottom of the page.</div>}
+      {!accepted && !declined && <div style={{ color: MUTED, fontSize: 14, marginTop: 4 }}>{p.choices?.length ? `${p.choices.length} options: ${p.choices.map((x) => `${x.label} ${money(x.total)}`).join(" or ")}.` : `Total ${money(p.total)}.`} Valid through {longDate(p.validUntil)}. Review it below and accept at the bottom of the page.</div>}
     </div>
     {accepted && (
       <div style={{ ...s.card, background: GSOFT, borderColor: "#cfe6ad" }}>
@@ -70,6 +72,18 @@ export default function SignProposal({ token }) {
     {!accepted && !declined && (p.expired ? <div style={{ ...s.card, marginTop: 16 }}>This proposal has expired. Reply to the proposal email and we'll update it for you.</div> : (
       <div style={{ ...s.card, marginTop: 16 }}>
         <div style={{ fontSize: 18, fontWeight: 800, color: INK, marginBottom: 14 }}>Accept and sign</div>
+        {p.choices?.length > 0 && (
+          <div style={s.field}>
+            <label style={s.label}>Which option are you accepting?</label>
+            {p.choices.map((x) => (
+              <label key={x.label} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 12px", border: `1.5px solid ${choice === x.label ? G : BORDER}`, background: choice === x.label ? GSOFT : "transparent", borderRadius: 10, marginBottom: 8, cursor: "pointer" }}>
+                <input type="radio" name="choice" checked={choice === x.label} onChange={() => setChoice(x.label)} style={{ marginTop: 3, accentColor: G }} />
+                <span style={{ flex: 1, fontSize: 14, lineHeight: 1.4, color: INK }}><b>{x.label}</b> · {x.title}</span>
+                <b style={{ fontSize: 15, color: INK }}>{money(x.total)}</b>
+              </label>
+            ))}
+          </div>
+        )}
         <div style={s.field}><label style={s.label}>Full name</label><input style={s.input} value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div style={s.field}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}><label style={s.label}>Draw your signature</label><button style={{ ...s.btnGhost, padding: "2px 6px", fontSize: 12 }} onClick={() => pad.current?.clear()}>Clear</button></div>
@@ -77,10 +91,10 @@ export default function SignProposal({ token }) {
         </div>
         <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 13, lineHeight: 1.5, color: INK, margin: "6px 0 16px", cursor: "pointer" }}>
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ marginTop: 3, width: 18, height: 18, accentColor: G }} />
-          <span>I agree to sign electronically. My typed name and drawn signature are my legal signature, and I accept this proposal for {money(p.total)} with the scope, exclusions, and terms shown.</span>
+          <span>I agree to sign electronically. My typed name and drawn signature are my legal signature, and I accept this proposal{p.choices?.length ? (choice ? ` (${choice}) for ${money(p.choices.find((x) => x.label === choice)?.total)}` : " for the option I selected") : ` for ${money(p.total)}`} with the scope, exclusions, and terms shown.</span>
         </label>
         {formErr && <div style={s.alert("error")}>{formErr}</div>}
-        <button className="btn-primary" style={s.btnPrimary} disabled={busy} onClick={accept}>{busy ? "Accepting…" : `Accept proposal · ${money(p.total)}`}</button>
+        <button className="btn-primary" style={s.btnPrimary} disabled={busy} onClick={accept}>{busy ? "Accepting…" : p.choices?.length ? (choice ? `Accept ${choice} · ${money(p.choices.find((x) => x.label === choice)?.total)}` : "Choose an option to accept") : `Accept proposal · ${money(p.total)}`}</button>
         <div style={{ textAlign: "center", marginTop: 14 }}>
           {!declining ? <button style={{ ...s.btnGhost, fontSize: 12 }} onClick={() => setDeclining(true)}>Decline this proposal</button> : (
             <div style={{ textAlign: "left", borderTop: `1px solid ${BORDER}`, paddingTop: 14 }}>

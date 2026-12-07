@@ -77,9 +77,12 @@ function templateInput(p: any, s: any, extra: Record<string, unknown> = {}) {
     number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc,
     preparedBy: p.prepared_by, difficulty: p.difficulty, overview: p.overview, scope: p.scope, groups: p.groups, notes: p.notes,
     exclusions: p.exclusions, discount: p.discount, settings: p.settings || settingsForTemplate(s),
-    date: p.sent_date || pacificToday(), sentDate: p.sent_date, validUntil: p.valid_until, attachments: p.__att || [], ...extra,
+    date: p.sent_date || pacificToday(), sentDate: p.sent_date, validUntil: p.valid_until, attachments: p.__att || [], choice: p.accepted_choice || undefined, ...extra,
   }
 }
+// Either/or options on a built proposal: [{ label, title, total }] (empty when there's one price).
+const choicesOf = (p: any, s: any) => p.upload_path ? [] : computeProposal(templateInput({ ...p, accepted_choice: null }, s)).choices.map((x: any) => ({ label: x.label, title: x.title, total: x.total }))
+const priceText = (p: any, s: any, total: number) => { const ch = choicesOf(p, s); return ch.length ? ch.map((x: any) => `${x.label} ${money(x.total)}`).join(" or ") : money(total) }
 async function signatures() {
   const { data } = await db.from("offer_signatures").select("signer,data_url")
   return Object.fromEntries((data || []).map((r: any) => [r.signer, r.data_url]))
@@ -247,7 +250,8 @@ const PROPOSAL_TOOL = {
         items: {
           type: "object", properties: {
             name: { type: "string" },
-            option: { type: "boolean", description: "true for an optional add-on / alternate: priced on the proposal but NOT in the total" },
+            choice: { type: "string", description: "Either/or pricing: when the request wants separate prices to choose between (e.g. repair vs replace), put each alternative's groups under a label like \"Option 1\", \"Option 2\". Leave empty for work included in every option." },
+            option: { type: "boolean", description: "true for an optional add-on: priced on the proposal but never in a total (e.g. extra work the customer may add)" },
             lines: {
               type: "array", items: {
                 type: "object", properties: {
@@ -292,7 +296,9 @@ How pricing works (the server does all math; you only choose items and quantitie
 
 Writing:
 - Customer-facing text is plain, confident, specific, and short. No hype. Group lines into clear customer-facing groups (e.g. "Kitchen lighting (6 recessed)").
-- Optional add-ons or alternates go in their own group with option: true (name it plainly, e.g. "LED display cabinet lighting"). They print as optional add-ons and are not in the total, so don't describe them as included.
+- Two kinds of extra pricing:
+  * Either/or options (the request asks for two prices, "price it both ways", repair vs replace): give each alternative's groups a choice label ("Option 1", "Option 2"). Each option gets its own total and the customer picks one when signing. Work done either way goes in groups with no choice label. Name the groups plainly (e.g. "Restore 55 fixtures to four lamps"); the label is added for you. Never mark an either/or option as option: true.
+  * Optional add-ons (extra work the customer may add on top, e.g. LED cabinet lighting): their own group with option: true. They are priced but never in a total.
 - List real exclusions (drywall finish/paint, fixtures by others, utility fees, unforeseen code corrections, etc.).
 - Put every guess in assumptions and anything that changes price in questions. If the request lacks the information to price a part, price a reasonable allowance and say so in notes and assumptions.
 - When revising, apply the team's instruction exactly and keep everything else unless it conflicts.
@@ -368,7 +374,7 @@ async function runDraft(id: string, me: any, instruction: string, opts: { autoSu
     const itemMap = new Map((items || []).map((i: any) => [String(i.sku).toUpperCase(), i]))
     const groups = (out.groups || []).map((g: any) => ({
       name: String(g.name || "").slice(0, 90),
-      ...(g.option ? { option: true } : {}),
+      ...(g.option ? { option: true } : g.choice ? { choice: String(g.choice).trim().slice(0, 30) } : {}),
       lines: (g.lines || []).map((l: any) => {
         const base = { type: l.type, desc: String(l.desc || ""), qty: Number(l.qty) || 0, unit: l.unit || "" }
         if (l.type === "labor") {
@@ -439,10 +445,10 @@ async function sendProposal(p: any, me: any) {
   const extra = await attachmentFiles(row, EMAIL_MAX - pdf.length)
   const attachNote = forCustomer(row).length ? (extra.skipped ? `Supporting documents are on your proposal page (${forCustomer(row).length} file${forCustomer(row).length === 1 ? "" : "s"}).` : `Supporting documents are attached too.`) : ""
   const html = emailHtml(`Your proposal from Empire Electric`, P(`Hi ${esc(greet)},`) +
-    P(`Thank you for the opportunity. Your proposal for <b>${esc(row.title)}</b> is attached. The total is <b>${money(total)}</b>, and it's valid through ${esc(longDate(row.valid_until))}.`) + (attachNote ? P(esc(attachNote)) : "") +
+    P(`Thank you for the opportunity. Your proposal for <b>${esc(row.title)}</b> is attached. ${choicesOf(row, s).length ? `It has ${choicesOf(row, s).length} options to choose from: <b>${esc(priceText(row, s, total))}</b>. It's` : `The total is <b>${money(total)}</b>, and it's`} valid through ${esc(longDate(row.valid_until))}.`) + (attachNote ? P(esc(attachNote)) : "") +
     P("You can review it and accept online here:") + btn(acceptLink(row.token), "Review and accept") +
     P(`Questions or changes? Just reply to this email.`) + P("Thank you,<br>Empire Electric"))
-  const text = `Hi ${greet},\n\nThank you for the opportunity. Your proposal for ${row.title} is attached. The total is ${money(total)}, valid through ${longDate(row.valid_until)}.${attachNote ? " " + attachNote : ""}\n\nReview and accept online: ${acceptLink(row.token)}\n\nQuestions or changes? Just reply to this email.\n\nThank you,\nEmpire Electric`
+  const text = `Hi ${greet},\n\nThank you for the opportunity. Your proposal for ${row.title} is attached. ${choicesOf(row, s).length ? `Options: ${priceText(row, s, total)}.` : `The total is ${money(total)}.`} Valid through ${longDate(row.valid_until)}.${attachNote ? " " + attachNote : ""}\n\nReview and accept online: ${acceptLink(row.token)}\n\nQuestions or changes? Just reply to this email.\n\nThank you,\nEmpire Electric`
   const lead = row.source === "email" ? row.lead : null
   const inThread = !!(lead?.thread_id && await getSecret("leads_refresh_token"))
   await sendMail({
@@ -595,7 +601,10 @@ async function staffAction(me: any, s: any, b: any) {
       if (!me.is_super) return json({ error: "Only Jacob can confirm an acceptance." }, 403)
       if (!["sent", "viewed"].includes(p.status)) return json({ error: "Only sent proposals can be accepted." }, 400)
       const at = new Date().toISOString(), who = `${p.reply_flag?.from_name || p.customer?.name || "Customer"} (by email, confirmed by ${me.name})`
-      const { data: locked } = await db.from("proposals").update({ status: "accepted", accepted_at: at, accepted_name: who, reply_flag: null })
+      const choices = choicesOf(p, s), chosen = choices.find((x: any) => x.label === String(b.choice || ""))
+      if (choices.length && !chosen) return json({ error: "Pick which option the customer accepted." }, 400)
+      if (chosen) { p.accepted_choice = chosen.label; p.total = chosen.total }
+      const { data: locked } = await db.from("proposals").update({ status: "accepted", accepted_at: at, accepted_name: who, reply_flag: null, ...(chosen ? { accepted_choice: chosen.label, total: chosen.total } : {}) })
         .eq("id", id).in("status", ["sent", "viewed"]).select("id")
       if (!locked?.length) return json({ error: "Already accepted." }, 400)
       const { jobNumber, job, jobErr } = await createJob(p, at, who)
@@ -661,7 +670,7 @@ async function publicGet(token: string) {
     if (p.signed_pdf_path) pdfUrl = (await db.storage.from("proposals").createSignedUrl(p.signed_pdf_path, 60 * 60 * 24 * 7, { download: fileName(p, true) })).data?.signedUrl || ""
   } else html = renderProposalHTML(templateInput(p, s), proposalAssets(SITE, sigs))
   const attachments = await Promise.all(forCustomer(p).map(async (a: any) => ({ name: a.name, size: a.size, type: a.type, url: await signedUrl(a.path, a.name) })))
-  return json({ attachments, status: p.status, title: p.title, number: p.number, total: p.total, customerName: p.customer?.contact_name || p.customer?.name || "", html, pdfUrl, viewUrl, uploaded: !!p.upload_path, validUntil: p.valid_until, expired: !!expired(p), jobNumber: p.job_number })
+  return json({ choices: p.status === "accepted" ? [] : choicesOf(p, s), acceptedChoice: p.accepted_choice || null, attachments, status: p.status, title: p.title, number: p.number, total: p.total, customerName: p.customer?.contact_name || p.customer?.name || "", html, pdfUrl, viewUrl, uploaded: !!p.upload_path, validUntil: p.valid_until, expired: !!expired(p), jobNumber: p.job_number })
 }
 // Uploaded proposals: the customer's signature goes on an added last page, appended to the PDF they read.
 async function withAcceptancePage(original: Uint8Array, page: Uint8Array) {
@@ -705,7 +714,7 @@ async function createJob(p: any, acceptedAt: string, acceptedBy: string) {
   const { data: job, error: jobErr } = await db.from("jobs").insert({
     name: `${jobNumber} · ${c.company || c.name || "Customer"} · ${p.title}`.slice(0, 200), client: c.company || c.name || "",
     address: [site.address, site.city, site.state].filter(Boolean).join(", "), status: "Active", customer_id: p.customer_id || null,
-    job_number: jobNumber, notes: `From proposal ${p.number}, accepted ${pacificStamp(new Date(acceptedAt))} by ${acceptedBy}. Total ${money(p.total)}.`,
+    job_number: jobNumber, notes: `From proposal ${p.number}${p.accepted_choice ? ` (${p.accepted_choice})` : ""}, accepted ${pacificStamp(new Date(acceptedAt))} by ${acceptedBy}. Total ${money(p.total)}.`,
   }).select("id").single()
   if (jobErr) console.error("job insert", jobErr)
   return { jobNumber, job, jobErr }
@@ -723,11 +732,16 @@ async function publicAccept(req: Request, b: any) {
   if (m[1].length > 1_500_000) return json({ error: "Signature image is too large. Clear it and try again." }, 400)
   const sigBytes = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0))
   const s = await loadSettings(); const sigs = await signatures()
+  // Proposals with either/or options: the customer accepts one, at that option's total.
+  const choices = choicesOf(p, s)
+  const chosen = choices.length ? choices.find((x: any) => x.label === String(b.choice || "")) : null
+  if (choices.length && !chosen) return json({ error: "Please choose which option you're accepting." }, 400)
+  if (chosen) { p.accepted_choice = chosen.label; p.total = chosen.total }
   const acceptedAt = new Date().toISOString()
   const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || null
   try {
     // Lock the row first so a double click can't create two jobs.
-    const { data: locked } = await db.from("proposals").update({ status: "accepted", accepted_at: acceptedAt, accepted_name: name, accepted_ip: ip, accepted_ua: (req.headers.get("user-agent") || "").slice(0, 300), reply_flag: null })
+    const { data: locked } = await db.from("proposals").update({ status: "accepted", accepted_at: acceptedAt, accepted_name: name, accepted_ip: ip, accepted_ua: (req.headers.get("user-agent") || "").slice(0, 300), reply_flag: null, ...(chosen ? { accepted_choice: chosen.label, total: chosen.total } : {}) })
       .eq("id", p.id).in("status", ["sent", "viewed"]).select("id")
     if (!locked?.length) return json({ error: "This proposal is already accepted." }, 400)
     const c = p.customer || {}

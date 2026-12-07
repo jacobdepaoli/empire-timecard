@@ -55,10 +55,24 @@ export function lineAmount(line, s = DEFAULT_SETTINGS, difficulty = 1) {
   return r2(qty * Number(line.price || 0));
 }
 
-// A group is an optional add-on (priced, but not in the total) when flagged, or when its name starts
-// with Option / Optional / Alt / Alternate / Add Alt. The prefix is dropped on the proposal.
+// Each price group has a role:
+//   included (default)  counts toward the total (toward every choice when the proposal has choices)
+//   choice              one of several either/or packages ("Option 1" / "Option 2"); the customer picks one
+//                       when signing. group.choice holds the package label; groups with the same label add up.
+//   add-on (option)     priced on the proposal but never in a total
+// Roles come from the flags. Old drafts with no flags: a name like "Optional ..." / "Add-on ..." / "OPTION: ..."
+// is an add-on, and "Option 1: ..." / "Option A - ..." is a choice.
 const OPTION_WORD = /^\s*(option(al)?|alt(ernate)?|add[- ]?alt(ernate)?)\b/i;
-export const isOption = (g) => !!(g && (g.option || OPTION_WORD.test(String(g.name || ''))));
+const CHOICE_NAME = /^\s*(option|alt(ernate)?)\s*#?\s*([0-9]{1,2}|[A-Z])\s*[:\-–—.)]/i;
+const ADDON_NAME = /^\s*(optional|add[- ]?on|add[- ]?alt(ernate)?|option\s*[:\-–—])/i;
+export const choiceOf = (g) => {
+  if (!g || g.option) return '';
+  if (g.choice) return String(g.choice).trim();
+  if (g.role || g.option === false) return '';
+  const m = CHOICE_NAME.exec(String(g.name || ''));
+  return m ? `${/^alt/i.test(m[1]) ? 'Alternate' : 'Option'} ${m[3].toUpperCase()}` : '';
+};
+export const isOption = (g) => !!(g && (g.option || (!g.choice && !g.role && g.option !== false && ADDON_NAME.test(String(g.name || '')))));
 export const optionName = (g) => {
   const n = String(g.name || '').trim();
   if (!OPTION_WORD.test(n)) return n || 'Option';
@@ -73,24 +87,42 @@ export const optionName = (g) => {
 export function computeProposal(p) {
   const s = { ...DEFAULT_SETTINGS, ...(p.settings || {}) };
   const diff = Number(p.difficulty || 1);
+  const src = p.groups || [];
+  const groups = src.map((g) => ({ name: g.name, total: Math.round((g.lines || []).reduce((a, l) => a + lineAmount(l, s, diff), 0)), option: isOption(g), choice: choiceOf(g) }));
+  // A single "choice" isn't a choice: it's just included work.
+  if (new Set(groups.filter((g) => g.choice).map((g) => g.choice)).size < 2) groups.forEach((g) => { g.choice = ''; });
+  const discount = Math.round(Number(p.discount?.amount || 0));
+  const shared = groups.reduce((a, g) => a + (g.option || g.choice ? 0 : g.total), 0);
+  const options = groups.map((g, i) => [g, i]).filter(([g]) => g.option).map(([g, i]) => ({ name: optionName(src[i]), total: g.total }));
+  // Either/or packages, in the order they first appear. Each total = shared groups + its own groups - discount.
+  const labels = [...new Set(groups.filter((g) => g.choice).map((g) => g.choice))];
+  const choices = labels.map((label) => {
+    const own = groups.map((g, i) => [g, i]).filter(([g]) => g.choice === label);
+    const sub = shared + own.reduce((a, [g]) => a + g.total, 0);
+    return { label, title: choiceTitle(src[own[0][1]] || {}, label), groups: own.map(([, i]) => i), subtotal: sub, total: Math.max(0, sub - discount) };
+  });
+  const picked = choices.find((x) => x.label === p.choice) || null;
+  // With choices and nothing picked yet, the headline total is the lowest choice ("from $X").
+  const subtotal = picked ? picked.subtotal : choices.length ? Math.min(...choices.map((x) => x.subtotal)) : shared;
+  // Labor/material stats cover what the headline total covers: shared work plus the picked (or cheapest) choice.
+  const counted = new Set(groups.map((g, i) => [g, i]).filter(([g]) => !g.option && (!g.choice || g.choice === (picked || choices.find((x) => x.subtotal === subtotal) || {}).label)).map(([, i]) => i));
   let hours = 0, labor = 0, material = 0, other = 0, materialCost = 0;
-  const groups = (p.groups || []).map((g) => {
-    const option = isOption(g);
-    let t = 0;
+  src.forEach((g, i) => {
+    if (!counted.has(i)) return;
     for (const l of g.lines || []) {
       const a = lineAmount(l, s, diff);
-      t += a;
-      if (option) continue;
       if (l.type === 'labor') { labor += a; hours += lineHours(l, diff); }
       else if (l.type === 'material') { material += a; materialCost += Number(l.qty || 0) * Number(l.cost || l.depot || 0); }
       else other += a;
     }
-    return { name: g.name, total: Math.round(t), option };
   });
-  const subtotal = groups.reduce((a, g) => a + (g.option ? 0 : g.total), 0);
-  const options = (p.groups || []).map((g, i) => [g, groups[i]]).filter(([, c]) => c.option).map(([g, c]) => ({ name: optionName(g), total: c.total }));
-  const discount = Math.round(Number(p.discount?.amount || 0));
-  return { groups, options, subtotal, discount, total: Math.max(0, subtotal - discount), hours: r2(hours), labor: r2(labor), material: r2(material), other: r2(other), materialCost: r2(materialCost), settings: s };
+  return { groups, options, choices, picked, shared, subtotal, discount, total: Math.max(0, subtotal - discount), hours: r2(hours), labor: r2(labor), material: r2(material), other: r2(other), materialCost: r2(materialCost), settings: s };
+}
+// "Option 1: Restore 55 fixtures to four lamps" -> "Restore 55 fixtures to four lamps"
+function choiceTitle(g, label) {
+  const n = String(g.name || '').trim();
+  const rest = n.replace(CHOICE_NAME, '').trim();
+  return rest || n || label;
 }
 
 // ---------- helpers ----------
@@ -179,9 +211,10 @@ export function renderProposalHTML(input, a) {
       <div><div class="kick">DATE</div><div class="v"><strong>${esc(longDate(date))}</strong><br>Valid through ${esc(longDate(valid))}</div></div>
     </div>
     <div class="duo">
-      <div class="price"><div class="kick light">YOUR INSTALLED PRICE</div>
+      <div class="price"><div class="kick light">${c.choices.length && !c.picked ? 'CHOOSE ONE OPTION' : 'YOUR INSTALLED PRICE'}</div>
+        ${c.choices.length && !c.picked ? `<div class="choices">${c.choices.map((x) => `<div class="ch"><div class="chl">${esc(x.label)}</div><div class="chv">${money(x.total)}</div><div class="cht">${esc(x.title)}</div></div>`).join('')}</div>` : `
         ${c.discount ? `<div class="was">Original price <s>${money(c.subtotal)}</s></div>` : ''}
-        <div class="big">${money(c.total)}</div>
+        <div class="big">${money(c.total)}</div>${c.picked ? `<div class="cht">${esc(c.picked.label)}: ${esc(c.picked.title)}</div>` : ''}`}
         ${c.discount ? `<div class="tag">${esc((p.discount?.label || 'DISCOUNT').toUpperCase())} · SAVE ${money(c.discount)}</div>` : ''}
         <div class="small">Permitted, installed, tested, and cleaned up. No sales tax.${c.options.length ? ` Optional add-on${c.options.length === 1 ? '' : 's'} priced separately.` : ''}</div>
       </div>
@@ -196,14 +229,27 @@ export function renderProposalHTML(input, a) {
   const refs = placedAttachments(p.attachments, c, p);
   const refFor = (gi) => refs.some((r) => r.gi === gi) ? `<span class="seeref" data-ref="ref-${gi}"> · see photos</span>` : '';
   const scopeHTML = `${section(1, 'SCOPE OF WORK', 'What’s included')}<div class="bullets">${scope.map(bullet).join('')}</div>`;
-  const priceHTML = `${section(2, 'INVESTMENT', 'Price breakdown')}
+  const row = (gi, i, prefix = '') => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(c.groups[gi].option ? optionName(p.groups[gi]) : c.groups[gi].choice ? choiceTitle(p.groups[gi], c.groups[gi].choice) : c.groups[gi].name)}${refFor(gi)}</td><td class="r">${prefix}${money(c.groups[gi].total)}</td></tr>`;
+  const sharedIdx = c.groups.map((g, gi) => [g, gi]).filter(([g]) => !g.option && !g.choice).map(([, gi]) => gi);
+  const discountRows = (sub) => c.discount ? `<tr class="sub"><td>Subtotal</td><td class="r">${money(sub)}</td></tr><tr><td class="green">${esc(p.discount?.label || 'Discount')}</td><td class="r green">−${money(c.discount)}</td></tr>` : '';
+  const addonHTML = c.options.length ? `<table class="tbl opt"><thead><tr><th>OPTIONAL ADD-ONS (NOT IN ANY TOTAL)</th><th class="r">ADD</th></tr></thead><tbody>
+    ${c.groups.map((g, gi) => [g, gi]).filter(([g]) => g.option).map(([, gi], i) => row(gi, i, '+')).join('')}</tbody></table>` : '';
+  const notesHTML = notes.length ? `<div class="note">${notes.map((t) => `<p>${esc(t)}</p>`).join('')}</div>` : '';
+  const priceHTML = !c.choices.length ? `${section(2, 'INVESTMENT', 'Price breakdown')}
     <table class="tbl"><thead><tr><th>INCLUDED SCOPE</th><th class="r">PRICE</th></tr></thead><tbody>
-    ${c.groups.map((g, gi) => [g, gi]).filter(([g]) => !g.option).map(([g, gi], i) => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(g.name)}${refFor(gi)}</td><td class="r">${money(g.total)}</td></tr>`).join('')}
-    ${c.discount ? `<tr class="sub"><td>Subtotal</td><td class="r">${money(c.subtotal)}</td></tr><tr><td class="green">${esc(p.discount?.label || 'Discount')}</td><td class="r green">−${money(c.discount)}</td></tr>` : ''}
+    ${sharedIdx.map((gi, i) => row(gi, i)).join('')}
+    ${discountRows(c.subtotal)}
     <tr class="tot"><td>Total installed price</td><td class="r">${money(c.total)}</td></tr></tbody></table>
-    ${c.options.length ? `<table class="tbl opt"><thead><tr><th>OPTIONAL ADD-ONS (NOT IN THE TOTAL)</th><th class="r">ADD</th></tr></thead><tbody>
-    ${c.groups.map((g, gi) => [g, gi]).filter(([g]) => g.option).map(([, gi], i) => `<tr class="${i % 2 ? 'alt' : ''}"><td>${esc(optionName(p.groups[gi]))}${refFor(gi)}</td><td class="r">+${money(c.groups[gi].total)}</td></tr>`).join('')}</tbody></table>` : ''}
-    ${notes.length ? `<div class="note">${notes.map((t) => `<p>${esc(t)}</p>`).join('')}</div>` : ''}`;
+    ${addonHTML}${notesHTML}` : `${section(2, 'INVESTMENT', c.picked ? 'Price breakdown' : 'Your options')}
+    ${!c.picked ? `<p class="lead">This proposal has ${c.choices.length} options. Choose one when you accept${sharedIdx.length ? '; the work listed first is included in every option' : ''}.</p>` : ''}
+    ${sharedIdx.length ? `<table class="tbl"><thead><tr><th>INCLUDED IN EVERY OPTION</th><th class="r">PRICE</th></tr></thead><tbody>
+    ${sharedIdx.map((gi, i) => row(gi, i)).join('')}</tbody></table>` : ''}
+    ${(c.picked ? [c.picked] : c.choices).map((x) => `<table class="tbl choice"><thead><tr><th>${esc(x.label.toUpperCase())}${c.picked ? ' · SELECTED' : ''}</th><th class="r">PRICE</th></tr></thead><tbody>
+    ${x.groups.map((gi, i) => row(gi, i)).join('')}
+    ${sharedIdx.length ? `<tr><td class="muted">Included in every option</td><td class="r">${money(c.shared)}</td></tr>` : ''}
+    ${discountRows(x.subtotal)}
+    <tr class="tot"><td>${esc(x.label)} total</td><td class="r">${money(x.total)}</td></tr></tbody></table>`).join('')}
+    ${addonHTML}${notesHTML}`;
 
   const refHTML = refs.length ? `${section(3, 'REFERENCE', 'Photos and documents')}
     ${refs.map((r) => `<div class="subk kick" id="ref-${r.gi}">${esc(r.title.toUpperCase())}${r.option ? ' · OPTIONAL ADD-ON' : ''}</div>
@@ -227,7 +273,10 @@ export function renderProposalHTML(input, a) {
     </div>
     <div class="accblock">
     ${section(refs.length ? 5 : 4, 'ACCEPTANCE', 'Let’s get it scheduled')}
-    <p class="acc">By signing below, the customer accepts this proposal for ${money(c.total)}, including the scope, exclusions, and terms above, and authorizes Empire Electric &amp; Integrated Technologies to schedule the work.${c.options.length ? ' Optional add-ons are not included unless added in writing.' : ''}</p>
+    <p class="acc">${c.choices.length && !c.picked
+      ? `By signing below, the customer accepts the option selected below, at that option's total, including the scope, exclusions, and terms above, and authorizes Empire Electric &amp; Integrated Technologies to schedule the work.`
+      : `By signing below, the customer accepts this proposal${c.picked ? ` (${esc(c.picked.label)})` : ''} for ${money(c.total)}, including the scope, exclusions, and terms above, and authorizes Empire Electric &amp; Integrated Technologies to schedule the work.`}${c.options.length ? ' Optional add-ons are not included unless added in writing.' : ''}</p>
+    ${c.choices.length ? `<div class="pick">${c.choices.map((x) => `<div class="pk${c.picked && c.picked.label === x.label ? ' on' : ''}"><span class="box">${c.picked && c.picked.label === x.label ? '✓' : ''}</span><b>${esc(x.label)}</b> · ${esc(x.title)} · ${money(x.total)}</div>`).join('')}</div>` : ''}
     <div class="sigs">
       <div class="sig">${sg ? `<img src="${sg.signature}" alt="">` : ''}<div class="ln"></div><div class="cap">Customer signature${sg ? ' · ' + esc(sg.name) : cust.name ? ' · ' + esc(cust.name) : ''}</div></div>
       <div class="sig"><div class="dv">${sg ? esc(shortDate(sg.date)) : ''}</div><div class="ln"></div><div class="cap">Date</div></div>
@@ -417,6 +466,17 @@ body{font-family:Inter,Arial,Helvetica,sans-serif;color:${INK};-webkit-print-col
 .tbl .green{color:${GD};font-weight:700}
 .tbl tr.tot td{border-top:3px solid ${G};background:#f6f7f4;padding:16px;font-size:16px;font-weight:800}
 .tbl tr.tot td.r{font-size:22px;color:${GD}}
+.tbl.choice{margin-top:18px}.tbl td.muted{color:#6e6c66;font-style:italic}
+.lead{margin:12px 0 0;font-size:13.5px;line-height:1.55;color:#34332e}
+.choices{display:flex;flex-direction:column;gap:12px;margin-top:6px}
+.ch{border-top:1px solid #3a3933;padding-top:10px}.ch:first-child{border-top:0;padding-top:0}
+.chl{font-size:12px;font-weight:700;letter-spacing:.14em;color:#4aa04a;text-transform:uppercase}
+.chv{font-size:34px;font-weight:800;line-height:1.1;color:#fff;letter-spacing:-.02em}
+.cht{font-size:12.5px;line-height:1.4;color:#c9c8c2}
+.pick{margin-top:16px;display:flex;flex-direction:column;gap:8px}
+.pk{display:flex;align-items:center;gap:10px;font-size:13.5px;color:#34332e}
+.pk .box{width:16px;height:16px;border:1.5px solid #1c1b17;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;flex-shrink:0}
+.pk.on{color:#1c1b17}.pk.on .box{background:#4aa04a;border-color:#4aa04a;color:#fff}
 .tbl.opt{margin-top:18px}.tbl.opt th{background:#4a4944}.tbl.opt td.r{color:${GD};font-weight:700}
 .ov.cont{margin-top:30px}.ov.cont p{font-size:14.5px;line-height:1.6;margin:0 0 10px;color:#34332e}
 .note{margin-top:18px;background:#f6f7f4;border-top:3px solid ${G};padding:12px 20px;font-size:13px;line-height:1.6;color:#34332e}
