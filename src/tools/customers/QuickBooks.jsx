@@ -117,7 +117,7 @@ function ImportPane({ list, onDone }) {
       {!rows && <div style={{ background: PANEL, borderRadius: 10, padding: "12px 14px", marginBottom: 14 }}>
         <div style={{ fontWeight: 800, color: INK, marginBottom: 6 }}>Get the list out of QuickBooks</div>
         <Step n={1}><b>QuickBooks Online:</b> {kind === "vendor" ? <>Expenses → Vendors</> : <>Sales → Customers</>}, then the <b>Export</b> icon above the list (next to the printer) → <b>Export to Excel</b>.</Step>
-        <Step n={2}><b>QuickBooks Desktop:</b> {kind === "vendor" ? "Vendor Center" : "Customer Center"} → <b>Excel</b> → <b>Export {kind === "vendor" ? "Vendor" : "Customer"} List</b> (save as .xlsx or .csv).</Step>
+        <Step n={2}><b>QuickBooks Desktop:</b> {kind === "vendor" ? "Vendor Center" : "Customer Center"} → <b>Excel</b> → <b>Export {kind === "vendor" ? "Vendor" : "Customer"} List</b> (any Excel or CSV file works).</Step>
         <Step n={3}>Upload that file here. You'll see exactly what will be added and updated before anything changes.</Step>
       </div>}
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 12 }}>
@@ -125,7 +125,7 @@ function ImportPane({ list, onDone }) {
           <select style={{ ...s.input, width: "auto" }} value={kind} onChange={(e) => setKind(e.target.value)}><option value="customer">Customers (new ones added as Customer)</option><option value="vendor">Vendors</option></select></div>
         <div style={{ ...s.field, marginBottom: 0 }}><label style={s.label}>When both have a value</label>
           <select style={{ ...s.input, width: "auto" }} value={mode} onChange={(e) => setMode(e.target.value)}><option value="fill">Keep the hub's (only fill blanks)</option><option value="qb">Use QuickBooks'</option></select></div>
-        <label className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "10px 18px", cursor: "pointer" }}>{file ? "Choose a different file" : "Choose QuickBooks file (.xlsx or .csv)"}
+        <label className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "10px 18px", cursor: "pointer" }}>{file ? "Choose a different file" : "Choose QuickBooks file (.xls, .xlsx or .csv)"}
           <input type="file" hidden accept=".xlsx,.csv,.txt,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => { load(e.target.files?.[0]); e.target.value = "" }} /></label>
       </div>
       {err && <div style={s.alert("error")}>{err}</div>}

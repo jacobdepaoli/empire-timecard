@@ -5,11 +5,165 @@
 // No dependencies: .xlsx is read with the browser's own unzip (DecompressionStream).
 
 // ---------- reading files ----------
+// Goes by what's inside the file, not its name: QuickBooks ".xls" exports are sometimes real Excel 97
+// workbooks, sometimes .xlsx, and sometimes an HTML or XML table with an .xls name.
 export async function readTable(file) {
-  const name = String(file.name || "").toLowerCase()
-  if (/\.xls$/.test(name)) throw new Error("That's an old .xls file. In QuickBooks or Excel, save it as .xlsx or .csv and try again.")
-  if (/\.xlsx$/.test(name) || file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") return readXlsx(new Uint8Array(await file.arrayBuffer()))
-  return parseCsv(await file.text())
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) return readXlsx(bytes)                       // PK: .xlsx
+  if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) return readXls(bytes)  // Excel 97-2003
+  const text = decodeText(bytes)
+  if (/^\s*</.test(text) && /<(table|Workbook|ss:Workbook)\b/i.test(text)) return readMarkupTable(text)
+  return parseCsv(text)
+}
+function decodeText(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes.subarray(2))
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes.subarray(2))
+  const utf8 = new TextDecoder("utf-8").decode(bytes)
+  return utf8.includes("\uFFFD") ? new TextDecoder("windows-1252").decode(bytes) : utf8
+}
+
+// HTML table or Excel 2003 XML ("SpreadsheetML") saved with an .xls name.
+function readMarkupTable(text) {
+  const dec = (s) => String(s).replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&amp;/g, "&")
+  const rows = []
+  if (/<(ss:)?Workbook\b/i.test(text)) {
+    const sheet = /<(?:ss:)?Worksheet\b[\s\S]*?<\/(?:ss:)?Worksheet>/i.exec(text)?.[0] || text
+    for (const rm of sheet.matchAll(/<(?:ss:)?Row\b[^>]*>([\s\S]*?)<\/(?:ss:)?Row>/gi)) {
+      const row = []
+      for (const cm of rm[1].matchAll(/<(?:ss:)?Cell\b([^>]*)>([\s\S]*?)<\/(?:ss:)?Cell>|<(?:ss:)?Cell\b([^>]*)\/>/gi)) {
+        const attrs = cm[1] || cm[3] || "", idx = /(?:ss:)?Index="(\d+)"/i.exec(attrs)?.[1]
+        if (idx) while (row.length < +idx - 1) row.push("")
+        row.push(dec(/<(?:ss:)?Data\b[^>]*>([\s\S]*?)<\/(?:ss:)?Data>/i.exec(cm[2] || "")?.[1] ?? ""))
+      }
+      rows.push(row)
+    }
+  } else {
+    for (const rm of text.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+      const row = []
+      for (const cm of rm[1].matchAll(/<t[dh]\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi)) {
+        row.push(dec(cm[2]).trim())
+        const span = +(/colspan="?(\d+)/i.exec(cm[1])?.[1] || 1)
+        for (let k = 1; k < span; k++) row.push("")
+      }
+      rows.push(row)
+    }
+  }
+  return rows.filter((r) => r.some((c) => String(c).trim() !== ""))
+}
+
+// Excel 97-2003 (.xls, BIFF8): compound file -> Workbook stream -> first worksheet's cells.
+export function readXls(bytes) {
+  const wb = cfbStream(bytes, /^(Workbook|Book)$/)
+  if (!wb) throw new Error("That .xls file has no workbook inside. Save it as .xlsx or .csv and try again.")
+  const dv = new DataView(wb.buffer, wb.byteOffset, wb.byteLength)
+  // Records, with CONTINUE (0x003C) pieces kept separate so the string table can be read across them.
+  const recs = []
+  for (let p = 0; p + 4 <= wb.length;) {
+    const type = dv.getUint16(p, true), len = dv.getUint16(p + 2, true)
+    recs.push({ type, data: wb.subarray(p + 4, p + 4 + len) })
+    p += 4 + len
+  }
+  // Shared string table: SST (0x00FC) plus its CONTINUE records.
+  const sst = []
+  const si = recs.findIndex((r) => r.type === 0x00fc)
+  if (si >= 0) {
+    const parts = [recs[si].data]
+    for (let k = si + 1; k < recs.length && recs[k].type === 0x003c; k++) parts.push(recs[k].data)
+    let part = 0, buf = parts[0], pos = 8
+    const total = new DataView(buf.buffer, buf.byteOffset).getUint32(4, true)
+    const need = (n) => { if (pos + n > buf.length && part + 1 < parts.length) { buf = parts[++part]; pos = 0 } }
+    const u8 = () => { need(1); return buf[pos++] }
+    const u16 = () => { need(2); const v = buf[pos] | (buf[pos + 1] << 8); pos += 2; return v }
+    const u32 = () => { need(4); const v = (buf[pos] | (buf[pos + 1] << 8) | (buf[pos + 2] << 16)) + buf[pos + 3] * 16777216; pos += 4; return v }
+    for (let n = 0; n < total && part < parts.length; n++) {
+      const cch = u16(); let flags = u8()
+      const runs = flags & 0x08 ? u16() : 0, ext = flags & 0x04 ? u32() : 0
+      let s = "", left = cch
+      while (left > 0) {
+        if (pos >= buf.length) { if (part + 1 >= parts.length) break; buf = parts[++part]; pos = 0; flags = buf[pos++] }  // a string split across CONTINUE restarts with a flags byte
+        const wide = flags & 0x01, avail = Math.floor((buf.length - pos) / (wide ? 2 : 1)), take = Math.min(left, avail)
+        for (let i = 0; i < take; i++) s += String.fromCharCode(wide ? buf[pos + 2 * i] | (buf[pos + 2 * i + 1] << 8) : buf[pos + i])
+        pos += take * (wide ? 2 : 1); left -= take
+        if (take === 0 && left > 0) { if (part + 1 >= parts.length) break; buf = parts[++part]; pos = 0; flags = buf[pos++] }
+      }
+      let skip = runs * 4 + ext
+      while (skip > 0) { const step = Math.min(skip, buf.length - pos); pos += step; skip -= step; if (skip > 0) { if (part + 1 >= parts.length) break; buf = parts[++part]; pos = 0 } }
+      sst.push(s)
+    }
+  }
+  // First worksheet: the second BOF (0x0809) with substream type 0x0010.
+  let start = -1
+  for (let k = 0, seen = 0; k < recs.length; k++) if (recs[k].type === 0x0809) {
+    const dt = recs[k].data[2] | (recs[k].data[3] << 8)
+    if (seen++ > 0 && dt === 0x0010) { start = k; break }
+  }
+  if (start < 0) throw new Error("That .xls file has no worksheet I can read.")
+  const rk = (v) => {
+    let n
+    if (v & 2) n = v >> 2
+    else { const b = new DataView(new ArrayBuffer(8)); b.setUint32(4, v & 0xfffffffc, true); n = b.getFloat64(0, true) }
+    return v & 1 ? n / 100 : n
+  }
+  const num = (n) => Number.isInteger(n) ? String(n) : String(Math.round(n * 1e6) / 1e6)
+  const grid = [], put = (r, c, v) => { (grid[r] ||= [])[c] = v }
+  let pendingFormula = null
+  for (let k = start + 1; k < recs.length && recs[k].type !== 0x000a; k++) {
+    const { type, data } = recs[k], d = new DataView(data.buffer, data.byteOffset, data.byteLength)
+    const row = data.length >= 4 ? d.getUint16(0, true) : 0, col = data.length >= 4 ? d.getUint16(2, true) : 0
+    if (type === 0x00fd) put(row, col, sst[d.getUint32(6, true)] ?? "")
+    else if (type === 0x0203) put(row, col, num(d.getFloat64(6, true)))
+    else if (type === 0x027e) put(row, col, num(rk(d.getInt32(6, true))))
+    else if (type === 0x00bd) { const last = d.getUint16(data.length - 2, true); for (let c = col, o = 4; c <= last; c++, o += 6) put(row, c, num(rk(d.getInt32(o + 2, true)))) }
+    else if (type === 0x0204 || type === 0x00d6) {  // LABEL / RSTRING
+      const cch = d.getUint16(6, true), wide = data[8] & 1; let s = ""
+      for (let i = 0; i < cch; i++) s += String.fromCharCode(wide ? d.getUint16(9 + 2 * i, true) : data[9 + i])
+      put(row, col, s)
+    } else if (type === 0x0006) {  // FORMULA: number result, or the text comes in the next STRING record
+      if (d.getUint16(12, true) === 0xffff) { if (data[6] === 0) pendingFormula = [row, col]; else if (data[6] === 1) put(row, col, data[8] ? "TRUE" : "FALSE") }
+      else put(row, col, num(d.getFloat64(6, true)))
+    } else if (type === 0x0207 && pendingFormula) {
+      const cch = d.getUint16(0, true), wide = data[2] & 1; let s = ""
+      for (let i = 0; i < cch; i++) s += String.fromCharCode(wide ? d.getUint16(3 + 2 * i, true) : data[3 + i])
+      put(pendingFormula[0], pendingFormula[1], s); pendingFormula = null
+    }
+  }
+  return Array.from(grid, (r) => Array.from(r || [], (x) => x ?? "")).filter((r) => r.some((c) => String(c).trim() !== ""))
+}
+
+// Compound File Binary (OLE2) reader: returns the bytes of the first stream whose name matches.
+function cfbStream(bytes, nameRe) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const ss = 1 << dv.getUint16(30, true), mss = 1 << dv.getUint16(32, true)
+  const nFat = dv.getUint32(44, true), dirStart = dv.getUint32(48, true), cutoff = dv.getUint32(56, true)
+  const miniFatStart = dv.getUint32(60, true), difStart = dv.getUint32(68, true)
+  const sec = (n) => 512 + n * ss
+  const fatSecs = []
+  for (let i = 0; i < 109 && fatSecs.length < nFat; i++) fatSecs.push(dv.getUint32(76 + i * 4, true))
+  for (let d = difStart; fatSecs.length < nFat && d < 0xfffffffa;) {
+    for (let i = 0; i < ss / 4 - 1 && fatSecs.length < nFat; i++) fatSecs.push(dv.getUint32(sec(d) + i * 4, true))
+    d = dv.getUint32(sec(d) + ss - 4, true)
+  }
+  const fat = []
+  for (const f of fatSecs) for (let i = 0; i < ss / 4; i++) fat.push(dv.getUint32(sec(f) + i * 4, true))
+  const chain = (s, table) => { const out = []; for (let n = 0; s < 0xfffffffa && n < 1e6; n++) { out.push(s); s = table[s] } return out }
+  const read = (s, size) => { const out = new Uint8Array(chain(s, fat).length * ss); chain(s, fat).forEach((c, i) => out.set(bytes.subarray(sec(c), sec(c) + ss), i * ss)); return size == null ? out : out.subarray(0, size) }
+  const dir = read(dirStart), ddv = new DataView(dir.buffer)
+  const entries = []
+  for (let o = 0; o + 128 <= dir.length; o += 128) {
+    const nl = ddv.getUint16(o + 64, true); let name = ""
+    for (let i = 0; i < Math.max(0, nl / 2 - 1); i++) name += String.fromCharCode(ddv.getUint16(o + i * 2, true))
+    entries.push({ name, type: dir[o + 66], start: ddv.getUint32(o + 116, true), size: ddv.getUint32(o + 120, true) })
+  }
+  const e = entries.find((x) => x.type === 2 && nameRe.test(x.name))
+  if (!e) return null
+  if (e.size >= cutoff) return read(e.start, e.size)
+  // Small streams live in the mini stream (root entry's data), indexed by the mini FAT.
+  const root = entries.find((x) => x.type === 5), mini = read(root.start, root.size)
+  const mfRaw = miniFatStart < 0xfffffffa ? read(miniFatStart) : new Uint8Array(0), mfdv = new DataView(mfRaw.buffer)
+  const mfat = []; for (let i = 0; i + 4 <= mfRaw.length; i += 4) mfat.push(mfdv.getUint32(i, true))
+  const cs = chain(e.start, mfat), out = new Uint8Array(cs.length * mss)
+  cs.forEach((c, i) => out.set(mini.subarray(c * mss, c * mss + mss), i * mss))
+  return out.subarray(0, e.size)
 }
 
 export function parseCsv(text) {
