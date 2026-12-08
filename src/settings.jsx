@@ -6,7 +6,7 @@ import { Icon } from "./ui.jsx"
 import { compressImage } from "./photos.js"
 import { pushSupport, enablePush, disablePush, devicePushOn } from "./push.js"
 import { TOOLS } from "./tools/registry.js"
-import { arrangeTools, tileName, tileColor, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
+import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
 
 export const NOTIFY_DEFAULTS = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true }
 const WALL_BUCKET = "wallpapers"
@@ -199,10 +199,10 @@ function HomeLayout({ user, saveMe, flash }) {
   return (
     <Section icon="grid" title="Home screen" sub="Arrange your tiles, rename them, and pick colors and a font. Only you see this.">
       <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", color: MUTED, marginBottom: 6 }}>Tile style</div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(78px, 1fr))", gap: 8, marginBottom: 16 }}>
         {TILE_STYLES.map(([k, l]) => (
           <button key={k} onClick={() => save({ tile: k })} style={{ border: `2px solid ${style === k ? G : BORDER}`, background: style === k ? GSOFT : SURFACE, borderRadius: 12, padding: "10px 4px", display: "flex", flexDirection: "column", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: style === k ? GD : TEXT }}>
-            <span className={`tile3d ${k !== "3d" ? k : ""}`} style={{ width: 38, height: 38, borderRadius: 11 }}><Icon name="bolt" size={18} color={k === "light" ? "#2E7D32" : k === "green" ? "#FFFFFF" : "#6CC36C"} /></span>{l}
+            <span className={`tile3d ${k !== "3d" ? k : ""}`} style={{ width: 38, height: 38, borderRadius: 11 }}><Icon name="bolt" size={18} color={k === "light" ? "#2E7D32" : k === "green" || k === "glass" ? "#FFFFFF" : "#6CC36C"} /></span>{l}
           </button>
         ))}
       </div>
@@ -230,7 +230,7 @@ function HomeLayout({ user, saveMe, flash }) {
                 <button title="Move up" disabled={i === 0} onClick={() => move(i, -1)} style={{ ...s.btnGhost, padding: "0 6px", opacity: i === 0 ? 0.3 : 1 }}><Icon name="up" size={16} /></button>
                 <button title="Move down" disabled={i === list.length - 1} onClick={() => move(i, 1)} style={{ ...s.btnGhost, padding: "0 6px", opacity: i === list.length - 1 ? 0.3 : 1, transform: "rotate(180deg)" }}><Icon name="up" size={16} /></button>
               </div>
-              <span className={`tile3d ${style !== "3d" ? style : ""}`} style={{ width: 36, height: 36, borderRadius: 10, flexShrink: 0 }}><Icon name={t.icon} size={17} color={col} /></span>
+              <span className={`tile3d ${style !== "3d" ? style : ""}`} style={{ width: 36, height: 36, borderRadius: 10, flexShrink: 0, ...tileVars(t, layout) }}><Icon name={t.icon} size={17} color={tileIconColor(t, layout)} /></span>
               <button onClick={() => setOpen(isOpen ? "" : t.id)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "transparent", border: "none", padding: 0 }}>
                 <div style={{ fontWeight: 700, color: INK, fontSize: 14 }}>{tileName(t, layout)}</div>
                 <div style={{ fontSize: 12, color: MUTED }}>{tileName(t, layout) !== t.name ? `${t.name} · ` : ""}{isOpen ? "Close" : "Edit name and color"}</div>

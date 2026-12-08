@@ -1,12 +1,12 @@
 // ─── Home screen personalization + "seen" tracking ──────────────────────────
 // employees.home_layout = { order: [toolId], hidden: [toolId], names: {id: text}, colors: {id: hex},
-//                           tile: "3d" | "flat" | "green" | "light", font: key }
+//                           tile: "3d" | "flat" | "green" | "light" | "glass", font: key }
 // employees.seen = { toolId: ISO time last opened } → "new since you looked" badges.
 import { supabase } from "./supabase.js"
 
 export const TILE_COLORS = ["#6CC36C", "#5AA9FF", "#2EC4B6", "#F5C542", "#FF9F43", "#FF6B6B", "#FF7AB6", "#B28DFF", "#FFFFFF"]
 export const TILE_STYLES = [
-  ["3d", "3D dark"], ["flat", "Flat dark"], ["green", "Green"], ["light", "Light"],
+  ["3d", "3D dark"], ["flat", "Flat dark"], ["green", "Green"], ["light", "Light"], ["glass", "Glass"],
 ]
 // css: the font-family stack; href: Google Fonts stylesheet to load on demand (Inter is already loaded).
 export const FONTS = {
@@ -41,6 +41,12 @@ export function arrangeTools(tools, layout = {}, { includeHidden = false } = {})
 }
 export const tileName = (t, layout = {}) => (layout.names?.[t.id] || "").trim() || t.name
 export const tileColor = (t, layout = {}) => layout.colors?.[t.id] || (layout.tile === "light" ? "#2E7D32" : layout.tile === "green" ? "#FFFFFF" : "#6CC36C")
+// Glass tiles: the tile's color tints the glass and the icon sits on it in white (dark on white glass).
+export const tileIconColor = (t, layout = {}) => {
+  const c = tileColor(t, layout)
+  return layout.tile === "glass" ? (/^#f{3}(f{3})?$/i.test(c) ? "#1C1B17" : "#FFFFFF") : c
+}
+export const tileVars = (t, layout = {}) => (layout.tile === "glass" ? { "--tint": tileColor(t, layout) } : {})
 
 // Remember that this person opened a tool (clears its "new" badge everywhere they sign in).
 export async function markSeen(user, setUser, toolId) {

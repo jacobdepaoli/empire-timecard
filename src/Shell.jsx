@@ -10,7 +10,7 @@ import { TOOLS } from "./tools/registry.js"
 import { upcomingCelebrations } from "./tools/crew/Crew.jsx"
 import { wallpaperUrl } from "./settings.jsx"
 import { pushSupport, enablePush } from "./push.js"
-import { arrangeTools, tileName, tileColor, seenSince, setIconBadge } from "./home.js"
+import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, seenSince, setIconBadge } from "./home.js"
 
 const wrap = { maxWidth: 1040, margin: "0 auto", padding: "0 clamp(14px,4vw,28px)" }
 
@@ -192,8 +192,8 @@ export function Home({ user, onLogout }) {
           {mine.map((t) => {
             const b = badges[t.id]
             return (
-              <div key={t.id} className="lift" onClick={() => go(t.id)} style={{ ...s.card, marginBottom: 0, cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", gap: 10, minHeight: 132, padding: "clamp(14px,3vw,20px)" }}>
-                <div className={`tile3d ${layout.tile && layout.tile !== "3d" ? layout.tile : ""}`}><Icon name={t.icon} size={23} color={tileColor(t, layout)} /></div>
+              <div key={t.id} className={`lift${layout.tile === "glass" ? " glasscard" : ""}`} onClick={() => go(t.id)} style={{ ...s.card, marginBottom: 0, cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", gap: 10, minHeight: 132, padding: "clamp(14px,3vw,20px)" }}>
+                <div className={`tile3d ${layout.tile && layout.tile !== "3d" ? layout.tile : ""}`} style={tileVars(t, layout)}><Icon name={t.icon} size={23} color={tileIconColor(t, layout)} /></div>
                 <div>
                   <div style={{ fontWeight: 800, fontSize: 17, color: INK }}>{tileName(t, layout)}</div>
                   <div style={{ fontSize: 13, color: MUTED, marginTop: 3, lineHeight: 1.4 }}>{t.desc}</div>

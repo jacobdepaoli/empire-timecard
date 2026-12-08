@@ -93,6 +93,22 @@ export const css = `
   .tile3d.light { background: var(--panel); border: 1px solid var(--border); box-shadow: none; }
   .tile3d.light::before { display: none; }
   .tile3d.light svg { filter: none; }
+  /* Glass: frosted, tinted by the tile's color, with a top highlight and a light sweep on hover */
+  .tile3d.glass { overflow: hidden; border: 1px solid rgba(255,255,255,.5);
+    background: linear-gradient(150deg, color-mix(in srgb, var(--tint, #6CC36C) 88%, #fff) 0%, color-mix(in srgb, var(--tint, #6CC36C) 84%, transparent) 50%, color-mix(in srgb, var(--tint, #6CC36C) 66%, transparent) 100%);
+    -webkit-backdrop-filter: blur(14px) saturate(180%); backdrop-filter: blur(14px) saturate(180%);
+    box-shadow: inset 0 1.5px 1px rgba(255,255,255,.8), inset 0 -2px 5px rgba(0,0,0,.14), inset 0 0 14px rgba(255,255,255,.22), 0 2px 4px rgba(0,0,0,.1), 0 10px 20px -8px color-mix(in srgb, var(--tint, #6CC36C) 75%, transparent); }
+  .tile3d.glass::before { inset: 1px 2px 55% 2px; border-radius: 13px 13px 50% 50% / 13px 13px 14px 14px; background: linear-gradient(180deg, rgba(255,255,255,.6), rgba(255,255,255,0)); }
+  .tile3d.glass::after { content: ""; position: absolute; top: -40%; left: -70%; width: 45%; height: 180%; pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); transform: rotate(22deg) translateX(0); transition: transform .7s ease; }
+  .lift:hover .tile3d.glass::after { transform: rotate(22deg) translateX(420%); }
+  .lift:hover .tile3d.glass { box-shadow: inset 0 1.5px 1px rgba(255,255,255,.9), inset 0 -2px 5px rgba(0,0,0,.14), inset 0 0 16px rgba(255,255,255,.3), 0 3px 6px rgba(0,0,0,.12), 0 14px 26px -8px color-mix(in srgb, var(--tint, #6CC36C) 85%, transparent); }
+  .tile3d.glass svg { filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.4)); }
+  /* With glass tiles the home cards turn frosted too, so a wallpaper shows through */
+  .glasscard { background: color-mix(in srgb, var(--surface) 58%, transparent) !important; -webkit-backdrop-filter: blur(22px) saturate(170%); backdrop-filter: blur(22px) saturate(170%);
+    border: 1px solid rgba(255,255,255,.55) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.65), 0 10px 30px -14px rgba(0,0,0,.28) !important; }
+  html[data-theme="dark"] .glasscard { border-color: rgba(255,255,255,.12) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 10px 30px -14px rgba(0,0,0,.6) !important; }
+  .lift.glasscard:hover { background: color-mix(in srgb, var(--surface) 70%, transparent) !important; }
 
   @keyframes slideIn { from { opacity:0; transform:translateY(10px) scale(.99); } to { opacity:1; transform:translateY(0) scale(1); } }
   @keyframes pulse { 0%,100%{transform:scale(1);opacity:1;} 50%{transform:scale(1.18);opacity:.7;} }
