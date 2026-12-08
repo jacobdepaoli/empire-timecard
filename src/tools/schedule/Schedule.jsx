@@ -10,7 +10,12 @@ const OUT_BG = "repeating-linear-gradient(135deg, #f1f1ee, #f1f1ee 6px, #e8e8e4 
 // Journeyman / apprentice from the role text ("Apprentice / Outside Sales" counts as an apprentice).
 const BLUE = "#3B82F6"
 export const roleTag = (c) => /journey/i.test(c?.role || "") ? { k: "J", name: "Journeyman", color: G } : /apprent/i.test(c?.role || "") ? { k: "A", name: "Apprentice", color: BLUE } : null
-const RoleDot = ({ c, size = 16 }) => { const t = roleTag(c); return t ? <span title={t.name} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: size, height: size, borderRadius: size / 2, background: t.color, color: "#fff", fontSize: size * 0.6, fontWeight: 800, flexShrink: 0, lineHeight: 1 }}>{t.k}</span> : null }
+// Leads (Jacob, Oscar) pick their role on site per assignment: PM, general foreman or journeyman.
+export const SITE_ROLES = { PM: { k: "PM", name: "Project Manager", color: "#8B5CF6" }, GF: { k: "GF", name: "General Foreman", color: "#E8930C" }, J: { k: "J", name: "Journeyman", color: G } }
+export const isLead = (c) => /director|manager|superintendent|foreman/i.test(c?.role || "")
+const LEADS = ["PM", "GF", "J"]
+const Tag = ({ t, size = 16 }) => t ? <span title={t.name} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: size, height: size, padding: t.k.length > 1 ? `0 ${size * 0.22}px` : 0, borderRadius: size / 2, background: t.color, color: "#fff", fontSize: size * (t.k.length > 1 ? 0.52 : 0.6), fontWeight: 800, flexShrink: 0, lineHeight: 1, letterSpacing: t.k.length > 1 ? ".2px" : 0 }}>{t.k}</span> : null
+const RoleDot = ({ c, size = 16 }) => <Tag t={roleTag(c)} size={size} />
 const first = (n) => String(n || "").split(" ")[0]
 
 export default function Schedule({ user }) {
@@ -58,9 +63,16 @@ export default function Schedule({ user }) {
   const crewById = Object.fromEntries(crew.map((c) => [c.id, c]))
   // Everyone else on the same job (or the same non-job task) that day.
   const sameWork = (a, b) => a.work_date === b.work_date && (a.job_id ? a.job_id === b.job_id : !b.job_id && (a.label || "").trim().toLowerCase() === (b.label || "").trim().toLowerCase())
-  const teamOf = (e) => [...new Set(entries.filter((x) => x.employee_id !== e.employee_id && sameWork(x, e)).map((x) => x.employee_id))].map((id) => crewById[id]).filter(Boolean)
+  // This assignment's tag: the role on site if one was picked, otherwise the person's J/A from their profile.
+  const tagFor = (e) => (e.site_role && SITE_ROLES[e.site_role]) || roleTag(crewById[e.employee_id])
+  // Teammates as { c, e, t }: one per person, with their own assignment and tag.
+  const teamOf = (e) => {
+    const seen = new Set()
+    return entries.filter((x) => x.employee_id !== e.employee_id && sameWork(x, e) && !seen.has(x.employee_id) && seen.add(x.employee_id))
+      .map((x) => ({ c: crewById[x.employee_id], e: x, t: tagFor(x) })).filter((m) => m.c)
+  }
 
-  const copy = (e) => { setClip({ job_id: e.job_id || null, label: e.label || "", start_time: e.start_time, end_time: e.end_time, notes: e.notes || "", from: crewById[e.employee_id]?.name || "" }); setEdit(null) }
+  const copy = (e) => { setClip({ job_id: e.job_id || null, label: e.label || "", start_time: e.start_time, end_time: e.end_time, notes: e.notes || "", site_role: e.site_role || null, from: crewById[e.employee_id]?.name || "" }); setEdit(null) }
   const clipName = clip ? (jobs.find((j) => j.id === clip.job_id)?.name || clip.label || "Assignment") : ""
   // Paste the copied assignment onto one person for one or more days. Days they're out all day, and holidays, are skipped.
   const paste = async (empId, dates) => {
@@ -78,6 +90,7 @@ export default function Schedule({ user }) {
       await supabase.from("schedule_entries").delete().in("id", others.filter((x) => target.includes(x.work_date)).map((x) => x.id))
     }
     const { from, ...rec } = clip
+    if (!isLead(who)) rec.site_role = null   // a site role only means something for leads
     const { error } = await supabase.from("schedule_entries").insert(target.map((d) => ({ ...rec, employee_id: empId, work_date: d, created_by: user.name })))
     if (error) alert("Couldn't paste. Try again.")
     load()
@@ -107,19 +120,22 @@ export default function Schedule({ user }) {
   const title = mode === "week" ? rangeLabel(week0, addDays(week0, 6)) : parse(anchor).toLocaleDateString([], { month: "long", year: "numeric" })
   const Chip = ({ e }) => {
     const j = jobById[e.job_id]
-    const me = crewById[e.employee_id], team = teamOf(e)
-    const mine = roleTag(me)?.k, tags = team.map((c) => roleTag(c)?.k)
-    const pair = (mine === "J" && tags.includes("A")) || (mine === "A" && tags.includes("J"))
-    const noJ = mine === "A" && !team.some((c) => roleTag(c)?.k !== "A")   // apprentice with nobody but apprentices
+    const team = teamOf(e)
+    const mt = tagFor(e), mine = mt?.k, tags = team.map((m) => m.t?.k)
+    // Pair tag: the lead on the job (PM, GF or J; highest first) plus an apprentice.
+    const all = [mine, ...tags]
+    const lead = all.includes("A") ? ["J", "GF", "PM"].find((k) => all.includes(k)) || "" : ""   // hands-on lead first
+    const pair = lead ? `${lead}+A` : ""
+    const noJ = mine === "A" && !team.some((m) => m.t?.k !== "A")   // apprentice with nobody but apprentices
     return (
       <div className="schip" onClick={(ev) => { if (clip) return; ev.stopPropagation(); user.is_admin ? setEdit(e) : setPeek(e) }} style={{ position: "relative", background: SURFACE, border: `1px solid ${BORDER}`, borderLeft: `4px solid ${j?.color || "#9B9B97"}`, borderRadius: 8, padding: "5px 8px", fontSize: 12, marginBottom: 4, cursor: "pointer", textAlign: "left" }}>
         <div style={{ fontWeight: 700, color: INK, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", paddingRight: user.is_admin && wide ? 16 : 0 }}>{j?.name || e.label || "Assignment"}</div>
-        {(e.start_time || e.end_time) && <div style={{ color: MUTED, fontSize: 11 }}>{time12(e.start_time)}{e.end_time ? `–${time12(e.end_time)}` : ""}</div>}
+        {(e.start_time || e.end_time || e.site_role) && <div style={{ color: MUTED, fontSize: 11, display: "flex", alignItems: "center", gap: 6 }}>{time12(e.start_time)}{e.end_time ? `–${time12(e.end_time)}` : ""}{e.site_role && <Tag t={SITE_ROLES[e.site_role]} size={14} />}</div>}
         {team.length > 0 && (
-          <div style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 4, paddingTop: 4, borderTop: `1px dashed ${BORDER}` }} title={`With ${team.map((c) => c.name).join(", ")}`}>
-            <div style={{ display: "flex" }}>{team.slice(0, 3).map((c, i) => <span key={c.id} style={{ marginLeft: i ? -6 : 0, borderRadius: 20, boxShadow: `0 0 0 2px ${SURFACE}`, display: "inline-flex" }}><Avatar name={c.name} src={c.photo_url} size={18} /></span>)}</div>
-            <span style={{ fontSize: 11, color: TEXT, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>w/ {team.map((c) => first(c.name)).join(", ")}</span>
-            {pair && <span title="Journeyman + apprentice" style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: ".3px", color: "#fff", background: `linear-gradient(90deg, ${G} 50%, ${BLUE} 50%)`, borderRadius: 6, padding: "1px 5px", flexShrink: 0 }}>J+A</span>}
+          <div style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 4, paddingTop: 4, borderTop: `1px dashed ${BORDER}` }} title={`With ${team.map((m) => m.c.name + (m.t ? ` (${m.t.name})` : "")).join(", ")}`}>
+            <div style={{ display: "flex" }}>{team.slice(0, 3).map((m, i) => <span key={m.c.id} style={{ marginLeft: i ? -6 : 0, borderRadius: 20, boxShadow: `0 0 0 2px ${SURFACE}`, display: "inline-flex" }}><Avatar name={m.c.name} src={m.c.photo_url} size={18} /></span>)}</div>
+            <span style={{ fontSize: 11, color: TEXT, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>w/ {team.map((m) => first(m.c.name)).join(", ")}</span>
+            {pair && <span title={`${SITE_ROLES[lead]?.name} + apprentice`} style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: ".3px", color: "#fff", background: `linear-gradient(90deg, ${SITE_ROLES[lead]?.color || G} 50%, ${BLUE} 50%)`, borderRadius: 6, padding: "1px 5px", flexShrink: 0 }}>{pair}</span>}
           </div>
         )}
         {noJ && <div style={{ marginTop: 4, fontSize: 10.5, fontWeight: 700, color: WARN }}>No journeyman on this</div>}
@@ -258,7 +274,8 @@ export default function Schedule({ user }) {
 function AssignModal({ e, crew, jobs, user, outOn, team, entries, onCopy, onClose, onSaved }) {
   const isNew = !e.id
   const who = crew.find((c) => c.id === e.employee_id)
-  const [f, setF] = useState({ job_id: e.job_id || (e.label ? "" : jobs.find((j) => j.status === "Active")?.id || ""), label: e.label || "", start_time: (e.start_time || "07:00").slice(0, 5), end_time: (e.end_time || "15:30").slice(0, 5), notes: e.notes || "", repeat: false, partner: "" })
+  const [f, setF] = useState({ job_id: e.job_id || (e.label ? "" : jobs.find((j) => j.status === "Active")?.id || ""), label: e.label || "", start_time: (e.start_time || "07:00").slice(0, 5), end_time: (e.end_time || "15:30").slice(0, 5), notes: e.notes || "", repeat: false, partner: "", site_role: e.id ? (e.site_role || "") : (e.site_role || [...entries].filter((x) => x.employee_id === e.employee_id && x.site_role).sort((a, b) => (b.work_date > a.work_date ? 1 : -1))[0]?.site_role || "") })
+  const lead = isLead(who)
   const [busy, setBusy] = useState(false); const [err, setErr] = useState("")
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }))
   const p = outOn(e.employee_id, e.work_date)
@@ -268,7 +285,7 @@ function AssignModal({ e, crew, jobs, user, outOn, team, entries, onCopy, onClos
   const save = async () => {
     if (!f.job_id && !f.label.trim()) return setErr("Pick a job or type what they're doing.")
     setBusy(true)
-    const rec = { employee_id: e.employee_id, job_id: f.job_id || null, label: f.job_id ? "" : f.label.trim(), start_time: f.start_time || null, end_time: f.end_time || null, notes: f.notes.trim() }
+    const rec = { employee_id: e.employee_id, job_id: f.job_id || null, label: f.job_id ? "" : f.label.trim(), start_time: f.start_time || null, end_time: f.end_time || null, notes: f.notes.trim(), site_role: lead && f.site_role ? f.site_role : null }
     let error
     const dates = isNew ? [e.work_date, ...(f.repeat ? restOfWeek.filter((d) => !outOn(e.employee_id, d)?.all_day) : [])] : [e.work_date]
     if (isNew) ({ error } = await supabase.from("schedule_entries").insert(dates.map((d) => ({ ...rec, work_date: d, created_by: user.name }))))
@@ -277,7 +294,7 @@ function AssignModal({ e, crew, jobs, user, outOn, team, entries, onCopy, onClos
     if (!error && f.partner) {
       const have = new Set(entries.filter((x) => x.employee_id === f.partner && (rec.job_id ? x.job_id === rec.job_id : !x.job_id && x.label === rec.label)).map((x) => x.work_date))
       const pd = dates.filter((d) => !outOn(f.partner, d)?.all_day && !have.has(d))
-      if (pd.length) ({ error } = await supabase.from("schedule_entries").insert(pd.map((d) => ({ ...rec, employee_id: f.partner, work_date: d, created_by: user.name }))))
+      if (pd.length) ({ error } = await supabase.from("schedule_entries").insert(pd.map((d) => ({ ...rec, site_role: null, employee_id: f.partner, work_date: d, created_by: user.name }))))
     }
     setBusy(false)
     if (error) return setErr("Couldn't save. Try again.")
@@ -302,11 +319,19 @@ function AssignModal({ e, crew, jobs, user, outOn, team, entries, onCopy, onClos
       </div>
       {team.length > 0 && <div style={{ display: "flex", alignItems: "center", gap: 8, background: PANEL, borderRadius: 10, padding: "8px 12px", marginBottom: 14, fontSize: 13 }}>
         <span style={{ fontWeight: 700, color: MUTED }}>Working with</span>
-        {team.map((c) => <span key={c.id} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 700, color: INK }}><Avatar name={c.name} src={c.photo_url} size={20} />{first(c.name)}<RoleDot c={c} size={14} /></span>)}
+        {team.map((m) => <span key={m.c.id} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 700, color: INK }}><Avatar name={m.c.name} src={m.c.photo_url} size={20} />{first(m.c.name)}<Tag t={m.t} size={14} /></span>)}
+      </div>}
+      {lead && <div style={s.field}><label style={s.label}>{first(who?.name)}'s role on site</label>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
+          {["", ...LEADS].map((k) => { const on = f.site_role === k, t = SITE_ROLES[k]; return (
+            <button key={k || "none"} type="button" onClick={() => set("site_role", k)} style={{ border: `2px solid ${on ? (t?.color || INK) : BORDER}`, background: on ? (t ? `${t.color}1A` : PANEL) : SURFACE, borderRadius: 10, padding: "8px 4px", fontSize: 12.5, fontWeight: 700, color: on ? INK : MUTED, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, cursor: "pointer" }}>
+              {t ? <Tag t={t} size={16} /> : null}{t ? (k === "J" ? "Journeyman" : k === "GF" ? "Foreman" : "PM") : "None"}
+            </button>) })}
+        </div>
       </div>}
       {(() => {
         // Suggest the other half of a J/A pair first.
-        const mine = roleTag(who)?.k, want = mine === "A" ? "J" : mine === "J" ? "A" : ""
+        const mine = lead && f.site_role ? "J" : roleTag(who)?.k, want = mine === "A" ? "J" : mine === "J" ? "A" : ""
         const opts = crew.filter((c) => c.id !== e.employee_id && !team.some((t) => t.id === c.id)).sort((a, b) => (roleTag(b)?.k === want) - (roleTag(a)?.k === want) || (!!roleTag(b)) - (!!roleTag(a)))
         return <div style={s.field}><label style={s.label}>{isNew ? "Crew partner (optional)" : "Add a partner (optional)"}</label>
           <select style={s.input} value={f.partner} onChange={(ev) => set("partner", ev.target.value)}>
