@@ -13,7 +13,31 @@ import { go } from "../../router.js"
 import Hours from "./Hours.jsx"
 
 const BUCKET = "training"
-const MAX_MB = 50
+const MAX_MB = 2048   // the training bucket allows 2 GB per file (the project's storage setting has to allow it too)
+const sizeLabel = (mb) => (mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`)
+// Upload straight to Storage with XMLHttpRequest so big files (videos) show a progress bar.
+async function uploadWithProgress(path, file, onPct) {
+  const { data: { session } } = await supabase.auth.getSession()
+  const url = `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/${BUCKET}/${path.split("/").map(encodeURIComponent).join("/")}`
+  return new Promise((resolve) => {
+    const x = new XMLHttpRequest()
+    x.open("POST", url)
+    x.setRequestHeader("Authorization", `Bearer ${session?.access_token || ""}`)
+    x.setRequestHeader("apikey", import.meta.env.VITE_SUPABASE_ANON_KEY)
+    x.setRequestHeader("Content-Type", file.type || "application/octet-stream")
+    x.setRequestHeader("x-upsert", "false")
+    x.upload.onprogress = (e) => e.lengthComputable && onPct(Math.round((100 * e.loaded) / e.total))
+    x.onload = () => {
+      if (x.status >= 200 && x.status < 300) return resolve({ error: null })
+      let msg = x.statusText || `Error ${x.status}`
+      try { const j = JSON.parse(x.responseText); msg = j.message || j.error || msg } catch { /* */ }
+      if (x.status === 413 || /maximum allowed size|too large|exceeded/i.test(msg)) msg = "The file is bigger than the storage limit allows. Raise the upload limit in Supabase (Storage → Settings) and try again."
+      resolve({ error: { message: msg } })
+    }
+    x.onerror = () => resolve({ error: { message: "The connection dropped. Check your internet and try again." } })
+    x.send(file)
+  })
+}
 const AUDIENCE = { everyone: "Everyone", apprentices: "Apprentices", journeymen: "Journeymen", people: "Specific people" }
 const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((n || 0) / 1024))} KB`)
 const fmtDate = (iso) => iso ? new Date(String(iso).length === 10 ? iso + "T12:00:00" : iso).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : ""
@@ -115,10 +139,11 @@ function Files({ user, courseId = null, lessonId = null, title = "Files" }) {
     setErr("")
     const arr = [...(list || [])]
     for (const [i, f] of arr.entries()) {
-      if (f.size > MAX_MB * 1048576) { setErr(`${f.name} is over ${MAX_MB} MB. For long videos, upload to YouTube (unlisted) and paste the link into the lesson.`); continue }
-      setBusy(arr.length > 1 ? `Uploading ${i + 1} of ${arr.length}…` : `Uploading ${f.name}…`)
+      if (f.size > MAX_MB * 1048576) { setErr(`${f.name} is over ${sizeLabel(MAX_MB)}. For very long videos, upload to YouTube (unlisted) and paste the link into the lesson.`); continue }
+      const label = arr.length > 1 ? `${i + 1} of ${arr.length}` : kb(f.size)
+      setBusy(`Uploading ${label}…`)
       const path = `${lessonId ? "lessons/" + lessonId : courseId ? "courses/" + courseId : "library"}/${crypto.randomUUID()}-${f.name.replace(/[^\w.\-]+/g, "_")}`
-      const up = await supabase.storage.from(BUCKET).upload(path, f, { contentType: f.type || undefined })
+      const up = await uploadWithProgress(path, f, (p) => setBusy(`Uploading ${label} · ${p}%`))
       if (up.error) { setErr(`Couldn't upload ${f.name}: ${up.error.message}`); continue }
       const { error } = await supabase.from("training_files").insert({ course_id: courseId, lesson_id: lessonId, title: f.name.replace(/\.[^.]+$/, ""), file_path: path, file_name: f.name, file_size: f.size, file_type: f.type || "", created_by: user.id })
       if (error) { await supabase.storage.from(BUCKET).remove([path]); setErr(`Couldn't save ${f.name}: ${error.message}`) }
@@ -141,7 +166,7 @@ function Files({ user, courseId = null, lessonId = null, title = "Files" }) {
         {user.is_admin && <label style={{ ...s.btnSecondary, padding: "7px 12px", fontSize: 13, cursor: busy ? "wait" : "pointer", display: "inline-flex", gap: 6, alignItems: "center" }}><Icon name="upload" size={14} />{busy || "Upload"}<input type="file" multiple hidden disabled={!!busy} onChange={(e) => { upload(e.target.files); e.target.value = "" }} /></label>}
       </div>
       {err && <div style={s.alert("error")}>{err}</div>}
-      {!files.length && user.is_admin && <div style={{ fontSize: 13, color: FAINT, marginTop: 6 }}>PDFs, code pages, photos, videos (up to {MAX_MB} MB), worksheets.</div>}
+      {!files.length && user.is_admin && <div style={{ fontSize: 13, color: FAINT, marginTop: 6 }}>PDFs, code pages, photos, videos (up to {sizeLabel(MAX_MB)}), worksheets. Save PowerPoints as PDF so they open on phones.</div>}
       {files.map((f) => (
         <div key={f.id} style={{ display: "flex", gap: 10, alignItems: "center", padding: "8px 0", borderTop: `1px solid ${BORDER}` }}>
           <span style={{ ...s.badge(GD, GSOFT), minWidth: 42, textAlign: "center" }}>{(f.file_name.split(".").pop() || "file").slice(0, 4).toUpperCase()}</span>
