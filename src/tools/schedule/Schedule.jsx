@@ -17,6 +17,15 @@ const LEADS = ["PM", "GF", "J"]
 const Tag = ({ t, size = 16 }) => t ? <span title={t.name} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: size, height: size, padding: t.k.length > 1 ? `0 ${size * 0.22}px` : 0, borderRadius: size / 2, background: t.color, color: "#fff", fontSize: size * (t.k.length > 1 ? 0.52 : 0.6), fontWeight: 800, flexShrink: 0, lineHeight: 1, letterSpacing: t.k.length > 1 ? ".2px" : 0 }}>{t.k}</span> : null
 const RoleDot = ({ c, size = 16 }) => <Tag t={roleTag(c)} size={size} />
 const first = (n) => String(n || "").split(" ")[0]
+// Assignment cards are sized by their hours: a standard day (7:00–3:30, 8.5 hrs) is full height, a half day about half.
+const STD_HRS = 8.5, FULL_H = 82, MIN_H = 40
+const hoursOf = (e) => {
+  if (!e.start_time || !e.end_time) return STD_HRS
+  const m = (t) => { const [h, mi] = String(t).split(":").map(Number); return h * 60 + (mi || 0) }
+  let d = m(e.end_time) - m(e.start_time); if (d <= 0) d += 24 * 60
+  return d / 60
+}
+const hrsLabel = (h) => `${Math.round(h * 4) / 4}h`.replace(".25h", "¼h").replace(".5h", "½h").replace(".75h", "¾h").replace(/^0/, "")
 
 export default function Schedule({ user }) {
   const wide = useWide()
@@ -26,7 +35,9 @@ export default function Schedule({ user }) {
   const [crew, setCrew] = useState([]); const [jobs, setJobs] = useState([])
   const [entries, setEntries] = useState([]); const [pto, setPto] = useState([]); const [hols, setHols] = useState([])
   const [edit, setEdit] = useState(null); const [peek, setPeek] = useState(null)
-  const [clip, setClip] = useState(null)   // a copied assignment waiting to be pasted: { job_id, label, start_time, end_time, notes, from }
+  const [clip, setClip] = useState(null)   // copied assignments waiting to be pasted: [{ job_id, label, start_time, end_time, notes, site_role }]
+  const [ask, setAsk] = useState(null)     // "already has a job that day" question: { text, resolve }
+  const choose = (text) => new Promise((resolve) => setAsk({ text, resolve }))
 
   const week0 = mondayOf(anchor)
   const range = useMemo(() => {
@@ -72,26 +83,32 @@ export default function Schedule({ user }) {
       .map((x) => ({ c: crewById[x.employee_id], e: x, t: tagFor(x) })).filter((m) => m.c)
   }
 
-  const copy = (e) => { setClip({ job_id: e.job_id || null, label: e.label || "", start_time: e.start_time, end_time: e.end_time, notes: e.notes || "", site_role: e.site_role || null, from: crewById[e.employee_id]?.name || "" }); setEdit(null) }
-  const clipName = clip ? (jobs.find((j) => j.id === clip.job_id)?.name || clip.label || "Assignment") : ""
+  const item = (e) => ({ job_id: e.job_id || null, label: e.label || "", start_time: e.start_time, end_time: e.end_time, notes: e.notes || "", site_role: e.site_role || null })
+  const nameOf = (x) => jobById[x.job_id]?.name || x.label || "Assignment"
+  // Copy one assignment, several (a whole day), or add one more to what's already copied.
+  const copy = (list) => { setClip((Array.isArray(list) ? list : [list]).map(item)); setEdit(null) }
+  const addCopy = (e) => setClip((c) => (c || []).some((x) => sameWork({ ...x, work_date: 0 }, { ...e, work_date: 0 })) ? c : [...(c || []), item(e)])
+  const clipName = clip ? clip.map(nameOf).join(" + ") : ""
   // Paste the copied assignment onto one person for one or more days. Days they're out all day, and holidays, are skipped.
+  // Paste everything copied onto one person for one or more days. A day can hold several jobs: if they already
+  // have other work that day, they choose to keep it (add alongside) or replace it. Days off and holidays are skipped,
+  // and a job they already have that day isn't added twice.
   const paste = async (empId, dates) => {
     const who = crewById[empId]
     const ok = dates.filter((d) => !outOn(empId, d)?.all_day && !holiday(d))
     if (!ok.length) return alert(`${first(who?.name)} is off ${dates.length > 1 ? "those days" : "that day"}.`)
-    const clash = entries.filter((x) => x.employee_id === empId && ok.includes(x.work_date))
-    const dupe = clash.filter((x) => sameWork(x, { ...clip, work_date: x.work_date }))
-    const others = clash.filter((x) => !dupe.includes(x))
-    const target = ok.filter((d) => !dupe.some((x) => x.work_date === d))
-    if (!target.length) return
+    const has = (d) => entries.filter((x) => x.employee_id === empId && x.work_date === d)
+    const rows = ok.flatMap((d) => clip.filter((c) => !has(d).some((x) => sameWork(x, { ...c, work_date: d }))).map((c) => ({ ...c, work_date: d })))
+    if (!rows.length) return
+    const others = ok.flatMap((d) => has(d).filter((x) => !clip.some((c) => sameWork(x, { ...c, work_date: d }))))
     if (others.length) {
-      const names = [...new Set(others.map((x) => jobById[x.job_id]?.name || x.label || "something"))].join(", ")
-      if (!window.confirm(`${first(who?.name)} already has ${names} ${target.length > 1 ? "on some of those days" : "that day"}. Replace it with ${clipName}?`)) return
-      await supabase.from("schedule_entries").delete().in("id", others.filter((x) => target.includes(x.work_date)).map((x) => x.id))
+      const names = [...new Set(others.map(nameOf))].join(", ")
+      const pick = await choose(`${first(who?.name)} already has ${names} ${ok.length > 1 ? "on some of those days" : "that day"}. Add ${clipName} too, or replace it?`)
+      if (!pick) return
+      if (pick === "replace") await supabase.from("schedule_entries").delete().in("id", others.map((x) => x.id))
     }
-    const { from, ...rec } = clip
-    if (!isLead(who)) rec.site_role = null   // a site role only means something for leads
-    const { error } = await supabase.from("schedule_entries").insert(target.map((d) => ({ ...rec, employee_id: empId, work_date: d, created_by: user.name })))
+    const leadOk = isLead(who)   // a site role only means something for leads
+    const { error } = await supabase.from("schedule_entries").insert(rows.map((r) => ({ ...r, site_role: leadOk ? r.site_role : null, employee_id: empId, created_by: user.name })))
     if (error) alert("Couldn't paste. Try again.")
     load()
   }
@@ -127,19 +144,24 @@ export default function Schedule({ user }) {
     const lead = all.includes("A") ? ["J", "GF", "PM"].find((k) => all.includes(k)) || "" : ""   // hands-on lead first
     const pair = lead ? `${lead}+A` : ""
     const noJ = mine === "A" && !team.some((m) => m.t?.k !== "A")   // apprentice with nobody but apprentices
+    const hrs = hoursOf(e), h = Math.max(MIN_H, Math.min(FULL_H * 1.4, Math.round(FULL_H * hrs / STD_HRS)))
+    const compact = h < 66   // short jobs: teammates fold into the time line
+    const avs = (n) => <div style={{ display: "flex" }}>{team.slice(0, n).map((m, i) => <span key={m.c.id} style={{ marginLeft: i ? -6 : 0, borderRadius: 20, boxShadow: `0 0 0 2px ${SURFACE}`, display: "inline-flex" }}><Avatar name={m.c.name} src={m.c.photo_url} size={compact ? 15 : 18} /></span>)}</div>
+    const pill = pair && <span title={`${SITE_ROLES[lead]?.name} + apprentice`} style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: ".3px", color: "#fff", background: `linear-gradient(90deg, ${SITE_ROLES[lead]?.color || G} 50%, ${BLUE} 50%)`, borderRadius: 6, padding: "1px 5px", flexShrink: 0 }}>{pair}</span>
     return (
-      <div className="schip" onClick={(ev) => { if (clip) return; ev.stopPropagation(); user.is_admin ? setEdit(e) : setPeek(e) }} style={{ position: "relative", background: SURFACE, border: `1px solid ${BORDER}`, borderLeft: `4px solid ${j?.color || "#9B9B97"}`, borderRadius: 8, padding: "5px 8px", fontSize: 12, marginBottom: 4, cursor: "pointer", textAlign: "left" }}>
+      <div className="schip" title={`${j?.name || e.label || "Assignment"} · ${hrsLabel(hrs)}${team.length ? ` · with ${team.map((m) => m.c.name).join(", ")}` : ""}`} onClick={(ev) => { if (clip) return; ev.stopPropagation(); user.is_admin ? setEdit(e) : setPeek(e) }} style={{ position: "relative", height: h, overflow: "hidden", boxSizing: "border-box", display: "flex", flexDirection: "column", background: SURFACE, border: `1px solid ${BORDER}`, borderLeft: `4px solid ${j?.color || "#9B9B97"}`, borderRadius: 8, padding: compact ? "4px 8px" : "5px 8px", fontSize: 12, marginBottom: 4, cursor: "pointer", textAlign: "left" }}>
         <div style={{ fontWeight: 700, color: INK, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", paddingRight: user.is_admin && wide ? 16 : 0 }}>{j?.name || e.label || "Assignment"}</div>
-        {(e.start_time || e.end_time || e.site_role) && <div style={{ color: MUTED, fontSize: 11, display: "flex", alignItems: "center", gap: 6 }}>{time12(e.start_time)}{e.end_time ? `–${time12(e.end_time)}` : ""}{e.site_role && <Tag t={SITE_ROLES[e.site_role]} size={14} />}</div>}
-        {team.length > 0 && (
+        {(e.start_time || e.end_time || e.site_role || compact) && <div style={{ color: MUTED, fontSize: 11, display: "flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" }}><span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{time12(e.start_time)}{e.end_time ? `–${time12(e.end_time)}` : ""}{compact ? "" : ` · ${hrsLabel(hrs)}`}</span>{e.site_role && <Tag t={SITE_ROLES[e.site_role]} size={14} />}
+          {compact && <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>{noJ && <span title="No journeyman on this" style={{ color: WARN, fontWeight: 800 }}>!</span>}{pill || (team.length ? avs(1) : null)}</span>}</div>}
+        {!compact && team.length > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 4, paddingTop: 4, borderTop: `1px dashed ${BORDER}` }} title={`With ${team.map((m) => m.c.name + (m.t ? ` (${m.t.name})` : "")).join(", ")}`}>
-            <div style={{ display: "flex" }}>{team.slice(0, 3).map((m, i) => <span key={m.c.id} style={{ marginLeft: i ? -6 : 0, borderRadius: 20, boxShadow: `0 0 0 2px ${SURFACE}`, display: "inline-flex" }}><Avatar name={m.c.name} src={m.c.photo_url} size={18} /></span>)}</div>
+            {avs(3)}
             <span style={{ fontSize: 11, color: TEXT, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>w/ {team.map((m) => first(m.c.name)).join(", ")}</span>
-            {pair && <span title={`${SITE_ROLES[lead]?.name} + apprentice`} style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: ".3px", color: "#fff", background: `linear-gradient(90deg, ${SITE_ROLES[lead]?.color || G} 50%, ${BLUE} 50%)`, borderRadius: 6, padding: "1px 5px", flexShrink: 0 }}>{pair}</span>}
+            {pill}
           </div>
         )}
-        {noJ && <div style={{ marginTop: 4, fontSize: 10.5, fontWeight: 700, color: WARN }}>No journeyman on this</div>}
-        {user.is_admin && wide && !clip && <button className="scopy" title="Copy this assignment" onClick={(ev) => { ev.stopPropagation(); copy(e) }} style={{ position: "absolute", top: 3, right: 3, border: "none", background: "transparent", padding: 2, cursor: "pointer", display: "flex" }}><Icon name="copy" size={13} color={MUTED} /></button>}
+        {noJ && !compact && <div style={{ marginTop: 4, fontSize: 10.5, fontWeight: 700, color: WARN }}>No journeyman on this</div>}
+        {user.is_admin && wide && <button className="scopy" title={clip ? "Add this to what you're pasting" : "Copy this assignment"} onClick={(ev) => { ev.stopPropagation(); clip ? addCopy(e) : copy(e) }} style={{ position: "absolute", top: 3, right: 3, border: "none", background: clip ? GSOFT : "transparent", borderRadius: 6, padding: 2, cursor: "pointer", display: "flex" }}><Icon name={clip ? "plus" : "copy"} size={13} color={clip ? GD : MUTED} /></button>}
       </div>
     )
   }
@@ -157,8 +179,8 @@ export default function Schedule({ user }) {
         <div style={{ position: "sticky", top: 8, zIndex: 20, display: "flex", alignItems: "center", gap: 10, background: INK_BG, color: "#fff", borderRadius: 14, padding: "10px 14px", marginBottom: 12, boxShadow: "0 10px 24px -8px rgba(0,0,0,.45)", flexWrap: "wrap" }}>
           <Icon name="copy" size={16} color="#6CC36C" />
           <div style={{ flex: 1, minWidth: 180, fontSize: 13, lineHeight: 1.35 }}>
-            <div style={{ fontWeight: 800 }}>Pasting {clipName}{clip.start_time ? ` · ${time12(clip.start_time)}${clip.end_time ? `–${time12(clip.end_time)}` : ""}` : ""}</div>
-            <div style={{ opacity: .75, fontSize: 12 }}>{wide ? "Click any day to paste it there. Click a name to paste Mon–Fri." : "Pick a day, then tap a person to paste it to them."}</div>
+            <div style={{ fontWeight: 800 }}>Pasting {clipName}{clip.length === 1 && clip[0].start_time ? ` · ${time12(clip[0].start_time)}${clip[0].end_time ? `–${time12(clip[0].end_time)}` : ""}` : clip.length > 1 ? ` (${clip.length} jobs)` : ""}</div>
+            <div style={{ opacity: .75, fontSize: 12 }}>{wide ? "Click any day to paste. Click a name to paste Mon–Fri. Use + on another job to paste it too." : "Pick a day, then tap a person to paste it to them."}</div>
           </div>
           <button onClick={() => setClip(null)} style={{ border: "none", background: "#6CC36C", color: "#1C1B17", fontWeight: 800, borderRadius: 9, padding: "7px 14px", cursor: "pointer" }}>Done</button>
         </div>
@@ -266,6 +288,16 @@ export default function Schedule({ user }) {
       )}
 
       {edit && <AssignModal e={edit} crew={crew} jobs={jobs.filter((j) => j.status !== "Closed" || j.id === edit.job_id)} user={user} outOn={outOn} team={edit.id ? teamOf(edit) : []} entries={entries} onCopy={copy} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load() }} />}
+      {ask && (
+        <Modal title="Already scheduled" onClose={() => { ask.resolve(null); setAsk(null) }} width={420}>
+          <div style={{ fontSize: 14, color: TEXT, lineHeight: 1.5, marginBottom: 18 }}>{ask.text}</div>
+          <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", flexWrap: "wrap" }}>
+            <button style={s.btnSecondary} onClick={() => { ask.resolve(null); setAsk(null) }}>Cancel</button>
+            <button style={s.btnSecondary} onClick={() => { ask.resolve("replace"); setAsk(null) }}>Replace</button>
+            <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 20px" }} onClick={() => { ask.resolve("add"); setAsk(null) }}>Keep both</button>
+          </div>
+        </Modal>
+      )}
       {peek && <PeekModal e={peek} job={jobById[peek.job_id]} onClose={() => setPeek(null)} />}
     </div>
   )
@@ -276,6 +308,7 @@ function AssignModal({ e, crew, jobs, user, outOn, team, entries, onCopy, onClos
   const who = crew.find((c) => c.id === e.employee_id)
   const [f, setF] = useState({ job_id: e.job_id || (e.label ? "" : jobs.find((j) => j.status === "Active")?.id || ""), label: e.label || "", start_time: (e.start_time || "07:00").slice(0, 5), end_time: (e.end_time || "15:30").slice(0, 5), notes: e.notes || "", repeat: false, partner: "", site_role: e.id ? (e.site_role || "") : (e.site_role || [...entries].filter((x) => x.employee_id === e.employee_id && x.site_role).sort((a, b) => (b.work_date > a.work_date ? 1 : -1))[0]?.site_role || "") })
   const lead = isLead(who)
+  const dayList = entries.filter((x) => x.employee_id === e.employee_id && x.work_date === e.work_date).sort((a, b) => (a.start_time || "").localeCompare(b.start_time || ""))
   const [busy, setBusy] = useState(false); const [err, setErr] = useState("")
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }))
   const p = outOn(e.employee_id, e.work_date)
@@ -343,8 +376,9 @@ function AssignModal({ e, crew, jobs, user, outOn, team, entries, onCopy, onClos
       })()}
       <div style={s.field}><label style={s.label}>Notes (optional)</label><input style={s.input} value={f.notes} onChange={(ev) => set("notes", ev.target.value)} placeholder="e.g. Meet at the shop first, bring the trencher" /></div>
       {isNew && restOfWeek.length > 0 && <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600, marginBottom: 16 }}><input type="checkbox" checked={f.repeat} onChange={(ev) => set("repeat", ev.target.checked)} /> Same thing through Friday ({restOfWeek.length} more day{restOfWeek.length === 1 ? "" : "s"})</label>}
-      <div style={{ display: "flex", gap: 10, justifyContent: "space-between" }}>
-        <div style={{ display: "flex", gap: 8 }}>{!isNew && <button style={s.btnDanger} onClick={remove}><Icon name="trash" size={13} /> Remove</button>}{!isNew && <button style={{ ...s.btnSecondary, display: "flex", alignItems: "center", gap: 6 }} onClick={() => onCopy(e)} title="Copy, then tap someone else's day to paste"><Icon name="copy" size={13} /> Copy</button>}</div>
+      <div style={{ display: "flex", gap: 10, justifyContent: "space-between", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{!isNew && <button style={s.btnDanger} onClick={remove}><Icon name="trash" size={13} /> Remove</button>}{!isNew && <button style={{ ...s.btnSecondary, display: "flex", alignItems: "center", gap: 6 }} onClick={() => onCopy(e)} title="Copy, then tap someone else's day to paste"><Icon name="copy" size={13} /> Copy</button>}
+          {!isNew && dayList.length > 1 && <button style={{ ...s.btnSecondary, display: "flex", alignItems: "center", gap: 6 }} onClick={() => onCopy(dayList)} title="Copy all of their jobs this day"><Icon name="copy" size={13} /> Copy all {dayList.length}</button>}</div>
         <div style={{ display: "flex", gap: 10 }}>
           <button style={s.btnSecondary} onClick={onClose}>Cancel</button>
           <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 22px" }} onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
