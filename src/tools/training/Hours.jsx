@@ -10,6 +10,7 @@ import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, PANEL, DANGER, WARN, 
 import { Icon, Modal, Avatar } from "../../ui.jsx"
 import { go } from "../../router.js"
 import { COMPANY } from "../../brand.js"
+import QboImport from "./QboImport.jsx"
 
 const GOAL = 8000                       // field hours shown as the long-run target
 const MILESTONES = [100, 250, 500, 1000, 2000, 4000, 6000, 8000]
@@ -20,6 +21,7 @@ const n0 = (x) => Math.floor(x).toLocaleString()
 const localDay = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` }
 const dayLabel = (d) => new Date(d + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" })
 const tm = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+const tmx = (x, k) => (x.imported ? "" : tm(x[k]))   // imported days have hours but no clock times
 const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
 // Supabase returns at most 1000 rows per request, so page through.
@@ -34,11 +36,12 @@ async function all(build) {
 }
 
 async function loadPerson(emp) {
-  const [logs, sheets, updates, credits] = await Promise.all([
+  const [logs, sheets, updates, credits, imports] = await Promise.all([
     all(() => supabase.from("time_logs").select("id,job_id,job_name,customer_name,site_address,clock_in,clock_out,notes,is_service").eq("employee_id", emp.id).order("clock_in")),
     all(() => supabase.from("tm_sheets").select("id,job_id,job_name,work_date,description,work_performed,tm_number").eq("employee_id", emp.id)).catch(() => []),
     all(() => supabase.from("job_updates").select("id,job_id,body,created_at").eq("author_id", emp.id)).catch(() => []),
     supabase.from("hours_credits").select("*").eq("employee_id", emp.id).order("date_from").then((r) => r.data || []),
+    all(() => supabase.from("hours_imports").select("*").eq("employee_id", emp.id).order("work_date")).catch(() => []),
   ])
   // Attach what they did to each shift: same job, same local day.
   const key = (job, day) => `${job || ""}|${day}`
@@ -49,20 +52,25 @@ async function loadPerson(emp) {
   const shifts = logs.filter((l) => l.clock_out).map((l) => {
     const day = localDay(l.clock_in), h = hrs(l.clock_in, l.clock_out)
     return { ...l, day, hours: h, long: h > LONG, did: [l.notes, ...(work[key(l.job_id, day)] || [])].map((x) => String(x || "").trim()).filter(Boolean) }
-  }).reverse()
+  })
+  // QuickBooks history: one row per day entry, shown in the log like a shift without clock times.
+  const imported = imports.map((x) => ({ id: x.id, imported: true, batch_id: x.batch_id, file_name: x.file_name, day: x.work_date, clock_in: `${x.work_date}T12:00:00`, clock_out: `${x.work_date}T12:00:00`, hours: Number(x.hours), long: false, job_name: x.job_name || x.customer_name || "Imported", customer_name: x.job_name ? x.customer_name : "", site_address: "", is_service: false, did: [x.service, x.memo].map((t) => String(t || "").trim()).filter(Boolean) }))
+  const all2 = [...shifts, ...imported].sort((a, b) => (a.day === b.day ? (a.clock_in < b.clock_in ? -1 : 1) : a.day < b.day ? -1 : 1)).reverse()
   const open = logs.find((l) => !l.clock_out) || null
-  return { shifts, open, credits }
+  const batches = Object.values(imports.reduce((a, x) => { const b = (a[x.batch_id] ||= { id: x.batch_id, file: x.file_name, hours: 0, n: 0, from: x.work_date, to: x.work_date, at: x.created_at }); b.hours += Number(x.hours); b.n++; if (x.work_date < b.from) b.from = x.work_date; if (x.work_date > b.to) b.to = x.work_date; return a }, {}))
+  return { shifts: all2, open, credits, batches }
 }
 
 function summarize({ shifts, credits }) {
-  const clocked = shifts.reduce((a, x) => a + x.hours, 0)
+  const clocked = shifts.filter((x) => !x.imported).reduce((a, x) => a + x.hours, 0)
+  const imported = shifts.filter((x) => x.imported).reduce((a, x) => a + x.hours, 0)
   const prior = credits.filter((c) => c.kind === "field").reduce((a, c) => a + Number(c.hours), 0)
   const classroom = credits.filter((c) => c.kind === "classroom").reduce((a, c) => a + Number(c.hours), 0)
   const now = new Date(), y = String(now.getFullYear()), d30 = Date.now() - 30 * 864e5
   const byJob = {}
   for (const x of shifts) { const j = (byJob[x.job_name || "Unassigned"] ||= { job: x.job_name || "Unassigned", customer: x.customer_name || "", hours: 0, days: new Set(), first: x.day, last: x.day, service: x.is_service }); j.hours += x.hours; j.days.add(x.day); if (x.day < j.first) j.first = x.day; if (x.day > j.last) j.last = x.day }
   return {
-    clocked, prior, classroom, field: clocked + prior,
+    clocked, imported, prior, classroom, field: clocked + imported + prior,
     year: shifts.filter((x) => x.day.startsWith(y)).reduce((a, x) => a + x.hours, 0),
     last30: shifts.filter((x) => new Date(x.clock_in) >= d30).reduce((a, x) => a + x.hours, 0),
     days: new Set(shifts.map((x) => x.day)).size,
@@ -79,7 +87,7 @@ export default function Hours({ user, empId }) {
 
 // ─── Admins: everyone's running totals ─────────────────────────────────────────
 function Everyone({ user }) {
-  const [rows, setRows] = useState(null); const [err, setErr] = useState("")
+  const [rows, setRows] = useState(null); const [err, setErr] = useState(""); const [imp, setImp] = useState(false); const [emps, setEmps] = useState([]); const [tick, setTick] = useState(0)
   useEffect(() => { (async () => {
     try {
       const [{ data: emps }, logs, { data: credits }] = await Promise.all([
@@ -87,21 +95,29 @@ function Everyone({ user }) {
         all(() => supabase.from("time_logs").select("employee_id,clock_in,clock_out").not("clock_out", "is", null)),
         supabase.from("hours_credits").select("employee_id,kind,hours"),
       ])
+      const imps = await all(() => supabase.from("hours_imports").select("employee_id,work_date,hours")).catch(() => [])
+      setEmps(emps || [])
       const d30 = Date.now() - 30 * 864e5
       setRows((emps || []).map((e) => {
         const mine = logs.filter((l) => l.employee_id === e.id)
         const clocked = mine.reduce((a, l) => a + hrs(l.clock_in, l.clock_out), 0)
         const prior = (credits || []).filter((c) => c.employee_id === e.id && c.kind === "field").reduce((a, c) => a + Number(c.hours), 0)
-        return { e, field: clocked + prior, last30: mine.filter((l) => new Date(l.clock_in) >= d30).reduce((a, l) => a + hrs(l.clock_in, l.clock_out), 0), long: mine.filter((l) => hrs(l.clock_in, l.clock_out) > LONG).length }
+        const im = imps.filter((x) => x.employee_id === e.id)
+        const imported = im.reduce((a, x) => a + Number(x.hours), 0)
+        return { e, field: clocked + imported + prior, last30: mine.filter((l) => new Date(l.clock_in) >= d30).reduce((a, l) => a + hrs(l.clock_in, l.clock_out), 0) + im.filter((x) => new Date(x.work_date + "T12:00:00") >= d30).reduce((a, x) => a + Number(x.hours), 0), long: mine.filter((l) => hrs(l.clock_in, l.clock_out) > LONG).length }
       }).sort((a, b) => b.field - a.field))
     } catch (x) { setErr(x.message) }
-  })() }, [])
+  })() }, [tick])
   return (
     <div>
       <div style={s.pageHeader}>
-        <div><div style={s.pageTitle}>Hours log</div><div style={s.pageSub}>Running field hours for everyone, from every clocked shift plus any prior hours you've added. Click a person for their log and export.</div></div>
-        <button style={s.btnSecondary} onClick={() => go(`training/hours/${user.id}`)}>My hours</button>
+        <div><div style={s.pageTitle}>Hours log</div><div style={s.pageSub}>Running field hours for everyone, from every clocked shift plus hours imported from QuickBooks and any prior hours you've added. Click a person for their log and export.</div></div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button style={{ ...s.btnSecondary, display: "flex", gap: 6, alignItems: "center" }} onClick={() => setImp(true)}><Icon name="upload" size={14} /> Import from QuickBooks</button>
+          <button style={s.btnSecondary} onClick={() => go(`training/hours/${user.id}`)}>My hours</button>
+        </div>
       </div>
+      {imp && <QboImport user={user} emps={emps} onClose={() => setImp(false)} onDone={() => { setImp(false); setRows(null); setTick((t) => t + 1) }} />}
       {err && <div style={s.alert("error")}>{err}</div>}
       {!rows ? <div style={{ color: MUTED }}>Adding up hours…</div> : (
         <div style={{ ...s.card, padding: 0, overflow: "auto" }}>
@@ -122,7 +138,7 @@ function Everyone({ user }) {
 
 // ─── One person ────────────────────────────────────────────────────────────────
 function Person({ user, empId }) {
-  const [emp, setEmp] = useState(null); const [d, setD] = useState(null); const [err, setErr] = useState(""); const [credit, setCredit] = useState(null); const [show, setShow] = useState(60)
+  const [emp, setEmp] = useState(null); const [d, setD] = useState(null); const [err, setErr] = useState(""); const [credit, setCredit] = useState(null); const [show, setShow] = useState(60); const [imp, setImp] = useState(false)
   const load = async () => {
     try {
       const { data: e } = await supabase.from("employees").select("id,name,role,photo_url").eq("id", empId).maybeSingle()
@@ -147,6 +163,7 @@ function Person({ user, empId }) {
       <div style={s.pageHeader}>
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}><Avatar name={emp.name} src={emp.photo_url} size={48} /><div><div style={s.pageTitle}>{me ? "My hours" : emp.name}</div><div style={s.pageSub}>{emp.role}{sum.first ? ` · logging since ${dayLabel(sum.first)}` : ""}</div></div></div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {user.is_admin && <button style={{ ...s.btnSecondary, display: "flex", gap: 6, alignItems: "center" }} onClick={() => setImp(true)}><Icon name="upload" size={14} /> Import from QuickBooks</button>}
           {user.is_admin && <button style={s.btnSecondary} onClick={() => setCredit({})}>+ Prior hours</button>}
           <button style={s.btnSecondary} onClick={() => exportCsv(emp, d, sum)}><Icon name="download" size={14} /> CSV</button>
           <button className="btn-primary" style={{ ...s.btnPrimary, width: "auto", padding: "10px 16px", display: "flex", gap: 6, alignItems: "center" }} onClick={() => printLog(emp, d, sum)}><Icon name="printer" size={15} color="#fff" /> Hours report</button>
@@ -159,7 +176,7 @@ function Person({ user, empId }) {
           <div>
             <div style={{ fontSize: 12, letterSpacing: 1.5, textTransform: "uppercase", color: "#8E8F89", fontWeight: 700 }}>Total field hours</div>
             <div style={{ fontSize: "clamp(44px, 8vw, 64px)", fontWeight: 900, lineHeight: 1, color: "#6CC36C", fontVariantNumeric: "tabular-nums" }}>{n0(sum.field)}</div>
-            <div style={{ fontSize: 13, color: "#D9DAD5", marginTop: 6 }}>{n1(sum.clocked)} clocked in the hub{sum.prior ? ` + ${n1(sum.prior)} prior` : ""}{sum.classroom ? ` · ${n1(sum.classroom)} classroom` : ""}</div>
+            <div style={{ fontSize: 13, color: "#D9DAD5", marginTop: 6 }}>{n1(sum.clocked)} clocked in the hub{sum.imported ? ` + ${n1(sum.imported)} from QuickBooks` : ""}{sum.prior ? ` + ${n1(sum.prior)} prior` : ""}{sum.classroom ? ` · ${n1(sum.classroom)} classroom` : ""}</div>
           </div>
           <div style={{ display: "flex", gap: 22, flexWrap: "wrap" }}>
             {[["This year", n1(sum.year)], ["Last 30 days", n1(sum.last30)], ["Days worked", sum.days.toLocaleString()], ["Jobs", sum.jobs.length]].map(([k, v]) => <div key={k}><div style={{ fontSize: 22, fontWeight: 800 }}>{v}</div><div style={{ fontSize: 11.5, color: "#8E8F89" }}>{k}</div></div>)}
@@ -202,10 +219,10 @@ function Person({ user, empId }) {
 
       <div style={s.card}>
         <div style={{ fontWeight: 800, color: INK, marginBottom: 4 }}>Shift log</div>
-        <div style={{ fontSize: 12.5, color: MUTED, marginBottom: 8 }}>Every clocked shift, newest first. "What was done" comes from shift notes, T&M sheets, and job updates posted that day.</div>
+        <div style={{ fontSize: 12.5, color: MUTED, marginBottom: 8 }}>Every clocked shift and imported QuickBooks day, newest first. "What was done" comes from shift notes, T&M sheets and job updates posted that day, or the QuickBooks memo.</div>
         {d.shifts.slice(0, show).map((x) => (
           <div key={x.id} style={{ display: "flex", gap: 12, padding: "9px 0", borderTop: `1px solid ${BORDER}` }}>
-            <div style={{ width: 118, flexShrink: 0, fontSize: 13 }}><b style={{ color: INK }}>{dayLabel(x.day).replace(/, \d{4}$/, "")}</b><div style={{ color: FAINT, fontSize: 12 }}>{tm(x.clock_in)} to {tm(x.clock_out)}</div></div>
+            <div style={{ width: 118, flexShrink: 0, fontSize: 13 }}><b style={{ color: INK }}>{dayLabel(x.day).replace(/, \d{4}$/, "")}</b><div style={{ color: FAINT, fontSize: 12 }}>{x.imported ? <span title={x.file_name}>From QuickBooks</span> : `${tm(x.clock_in)} to ${tm(x.clock_out)}`}</div></div>
             <div style={{ flex: 1, minWidth: 0, fontSize: 13.5 }}><b style={{ color: INK }}>{x.job_name}</b>{x.customer_name && <span style={{ color: FAINT }}> · {x.customer_name}</span>}
               {x.did.length > 0 ? <div style={{ color: TEXT, marginTop: 2, overflowWrap: "anywhere" }}>{x.did.join(" · ")}</div> : null}</div>
             <div style={{ fontWeight: 800, color: x.long ? WARN : GD, whiteSpace: "nowrap" }}>{n1(x.hours)}{x.long ? " ⚠" : ""}</div>
@@ -214,6 +231,15 @@ function Person({ user, empId }) {
         {d.shifts.length > show && <button style={{ ...s.btnGhost, color: GD, fontWeight: 700 }} onClick={() => setShow(show + 200)}>Show more ({d.shifts.length - show} older)</button>}
         {!d.shifts.length && <div style={{ color: MUTED, fontSize: 14 }}>No completed shifts yet. Hours show up here automatically from TimeCard.</div>}
       </div>
+      {user.is_admin && d.batches.length > 0 && <div style={s.card}>
+        <div style={{ fontWeight: 800, color: INK, marginBottom: 6 }}>QuickBooks imports</div>
+        {d.batches.map((b) => <div key={b.id} style={{ display: "flex", gap: 10, alignItems: "center", padding: "7px 0", borderTop: `1px solid ${BORDER}`, fontSize: 13.5, flexWrap: "wrap" }}>
+          <span style={{ flex: 1, minWidth: 180 }}><b style={{ color: INK }}>{b.file || "QuickBooks export"}</b><div style={{ fontSize: 12, color: MUTED }}>{b.n.toLocaleString()} days · {dayLabel(b.from)} to {dayLabel(b.to)}</div></span>
+          <b style={{ color: GD }}>{n1(b.hours)} hrs</b>
+          <button style={{ ...s.btnGhost, color: DANGER, fontSize: 12.5 }} onClick={async () => { if (!window.confirm(`Remove this import (${n1(b.hours)} hrs over ${b.n} days) from ${emp.name}'s log?`)) return; await supabase.from("hours_imports").delete().eq("employee_id", emp.id).eq("batch_id", b.id); load() }}>Remove import</button>
+        </div>)}
+      </div>}
+      {imp && <QboImport user={user} emps={[emp]} onlyEmp={emp} onClose={() => setImp(false)} onDone={() => { setImp(false); load() }} />}
       {credit && <CreditEditor credit={credit} emp={emp} user={user} onClose={() => setCredit(null)} onSaved={() => { setCredit(null); load() }} />}
     </div>
   )
@@ -255,10 +281,10 @@ const fileName = (emp, ext) => `${emp.name} hours ${localDay(new Date().toISOStr
 function exportCsv(emp, d, sum) {
   const q = (v) => { v = String(v ?? ""); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v }
   const rows = [["Date", "Clock in", "Clock out", "Hours", "Job", "Customer", "Address", "Service call", "What was done"]]
-  for (const x of [...d.shifts].reverse()) rows.push([x.day, tm(x.clock_in), tm(x.clock_out), x.hours.toFixed(2), x.job_name, x.customer_name, x.site_address, x.is_service ? "Yes" : "", x.did.join(" | ") + (x.long ? " [check: long shift]" : "")])
+  for (const x of [...d.shifts].reverse()) rows.push([x.day, x.imported ? "QuickBooks" : tm(x.clock_in), tmx(x, "clock_out"), x.hours.toFixed(2), x.job_name, x.customer_name, x.site_address, x.is_service ? "Yes" : "", x.did.join(" | ") + (x.long ? " [check: long shift]" : "")])
   rows.push([], ["Prior / classroom hours"], ["Type", "From", "To", "Hours", "Where from", "Note"])
   for (const c of d.credits) rows.push([c.kind, c.date_from || "", c.date_to || "", Number(c.hours).toFixed(2), c.label, c.note])
-  rows.push([], ["Totals"], ["Clocked field hours", sum.clocked.toFixed(2)], ["Prior field hours", sum.prior.toFixed(2)], ["Total field hours", sum.field.toFixed(2)], ["Classroom hours", sum.classroom.toFixed(2)])
+  rows.push([], ["Totals"], ["Clocked field hours", sum.clocked.toFixed(2)], ["Imported from QuickBooks", sum.imported.toFixed(2)], ["Prior field hours", sum.prior.toFixed(2)], ["Total field hours", sum.field.toFixed(2)], ["Classroom hours", sum.classroom.toFixed(2)])
   const a = document.createElement("a")
   a.href = URL.createObjectURL(new Blob(["﻿" + rows.map((r) => r.map(q).join(",")).join("\r\n")], { type: "text/csv" }))
   a.download = fileName(emp, "csv"); a.click()
@@ -279,13 +305,13 @@ function printLog(emp, d, sum) {
   .foot{margin-top:14px;font-size:9.5px;color:#777}</style></head><body>
   <div class="top"><div><div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#2f7a2f;font-weight:700">Record of hours worked</div><h1>${esc(emp.name)}</h1><div style="color:#555">${esc(emp.role || "")}${sum.first ? ` · ${esc(dayLabel(sum.first))} to ${esc(dayLabel(shifts[shifts.length - 1].day))}` : ""}</div></div>
   <div class="co"><b style="font-size:13px;color:#1C1B17">${esc(COMPANY.name)}</b><br>${esc(COMPANY.addr || "")}<br>${esc([COMPANY.phone, COMPANY.email].filter(Boolean).join(" · "))}<br>Generated ${esc(new Date().toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" }))}</div></div>
-  <div class="stats"><div><b>${n1(sum.field)}</b><span>Total field hours</span></div><div><b>${n1(sum.clocked)}</b><span>Clocked with ${esc(COMPANY.name)}</span></div><div><b>${n1(sum.prior)}</b><span>Prior field hours</span></div><div><b>${n1(sum.classroom)}</b><span>Classroom hours</span></div><div><b>${sum.days}</b><span>Days worked</span></div></div>
+  <div class="stats"><div><b>${n1(sum.field)}</b><span>Total field hours</span></div><div><b>${n1(sum.clocked)}</b><span>Clocked with ${esc(COMPANY.name)}</span></div>${sum.imported ? `<div><b>${n1(sum.imported)}</b><span>From QuickBooks records</span></div>` : ""}<div><b>${n1(sum.prior)}</b><span>Prior field hours</span></div><div><b>${n1(sum.classroom)}</b><span>Classroom hours</span></div><div><b>${sum.days}</b><span>Days worked</span></div></div>
   <h2>Hours by project</h2><table><tr><th>Project</th><th>Customer</th><th>Dates</th><th class="n">Days</th><th class="n">Hours</th></tr>
   ${sum.jobs.map((j) => `<tr><td>${esc(j.job)}${j.service ? " (service)" : ""}</td><td>${esc(j.customer)}</td><td>${esc(dayLabel(j.first))}${j.first !== j.last ? " to " + esc(dayLabel(j.last)) : ""}</td><td class="n">${j.days.size}</td><td class="n">${n1(j.hours)}</td></tr>`).join("")}</table>
   ${d.credits.length ? `<h2>Prior and classroom hours</h2><table><tr><th>Where from</th><th>Type</th><th>Dates</th><th>Note</th><th class="n">Hours</th></tr>${d.credits.map((c) => `<tr><td>${esc(c.label)}</td><td>${esc(c.kind)}</td><td>${esc([c.date_from && dayLabel(c.date_from), c.date_to && dayLabel(c.date_to)].filter(Boolean).join(" to "))}</td><td>${esc(c.note)}</td><td class="n">${n1(Number(c.hours))}</td></tr>`).join("")}</table>` : ""}
   <h2>Daily log</h2><table><tr><th>Date</th><th>Time</th><th>Project</th><th>Work performed</th><th class="n">Hours</th></tr>
-  ${shifts.map((x) => `<tr><td style="white-space:nowrap">${esc(dayLabel(x.day))}</td><td style="white-space:nowrap">${esc(tm(x.clock_in))} to ${esc(tm(x.clock_out))}</td><td>${esc(x.job_name)}${x.customer_name ? `<br><span style="color:#777">${esc(x.customer_name)}</span>` : ""}</td><td>${esc(x.did.join("; "))}</td><td class="n${x.long ? " flag" : ""}">${n1(x.hours)}${x.long ? " *" : ""}</td></tr>`).join("")}
-  <tr><td colspan="4" style="text-align:right;font-weight:700">Clocked total</td><td class="n" style="font-weight:700">${n1(sum.clocked)}</td></tr></table>
+  ${shifts.map((x) => `<tr><td style="white-space:nowrap">${esc(dayLabel(x.day))}</td><td style="white-space:nowrap">${x.imported ? "QuickBooks record" : `${esc(tm(x.clock_in))} to ${esc(tm(x.clock_out))}`}</td><td>${esc(x.job_name)}${x.customer_name ? `<br><span style="color:#777">${esc(x.customer_name)}</span>` : ""}</td><td>${esc(x.did.join("; "))}</td><td class="n${x.long ? " flag" : ""}">${n1(x.hours)}${x.long ? " *" : ""}</td></tr>`).join("")}
+  ${sum.imported ? `<tr><td colspan="4" style="text-align:right">Clocked in the hub</td><td class="n">${n1(sum.clocked)}</td></tr><tr><td colspan="4" style="text-align:right">From QuickBooks records</td><td class="n">${n1(sum.imported)}</td></tr>` : ""}<tr><td colspan="4" style="text-align:right;font-weight:700">Daily log total</td><td class="n" style="font-weight:700">${n1(sum.clocked + sum.imported)}</td></tr></table>
   ${sum.long.length ? `<div class="foot flag">* Shift over ${LONG} hours; verify against the timecard.</div>` : ""}
   <div class="sig"><div>Employee signature / date</div><div>Supervisor / C-2 qualifier signature / date</div></div>
   <div class="foot">Hours come from clock-in and clock-out records in the ${esc(COMPANY.name)} hub, plus prior hours entered by an administrator.</div>
