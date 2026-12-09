@@ -100,19 +100,22 @@ export function toHours(v) {
 const norm = (t) => String(t || "").toLowerCase().replace(/[^a-z]/g, "")
 
 // Which column is which, guessed from the header row.
+// Each field lists header patterns best-first: "Hours" beats "Time" (which is often a clock range).
 const FIELDS = [
-  ["date", "Date", /^(activity)?date$|^date$|localdate|workdate|^day$/],
-  ["employee", "Employee", /employee|^name$|^(full)?name$|worker|lname|fname/],
-  ["hours", "Hours", /duration|^hours?$|totalhours|^time$|qty|quantity/],
-  ["customer", "Customer / job", /customer|^job|jobcode|project|client/],
-  ["service", "Service / item", /product|service|item|task|class/],
-  ["memo", "Memo / notes", /memo|description|notes?$/],
+  ["date", "Date", [/^(activity|local|work)?date$/, /date/, /^day$/]],
+  ["employee", "Employee", [/^employee(name)?$/, /^(full)?name$/, /employee|worker/, /lname|fname/]],
+  ["hours", "Hours", [/^(total)?hours?$/, /^duration$/, /hours|duration/, /^qty$|quantity/, /^time$/]],
+  ["customer", "Customer / job", [/^customer(job)?$/, /customer|^job|jobcode|project|client/]],
+  ["service", "Service / item", [/^(product)?service$/, /product|service|item|task|class/]],
+  ["memo", "Memo / notes", [/^(memo|notes?|description)$/, /memo|description|notes?$/]],
 ]
 function guess(header) {
   const map = {}; const used = new Set()
-  for (const [k, , re] of FIELDS) {
-    const i = header.findIndex((h, j) => !used.has(j) && re.test(norm(h)))
-    if (i >= 0) { map[k] = i; used.add(i) }
+  for (const [k, , list] of FIELDS) {
+    for (const re of list) {
+      const i = header.findIndex((h, j) => !used.has(j) && re.test(norm(h)))
+      if (i >= 0) { map[k] = i; used.add(i); break }
+    }
   }
   return map
 }
@@ -230,7 +233,7 @@ export default function QboImport({ user, emps, onlyEmp = null, onClose, onDone 
           </div>
           <div style={{ fontSize: 12, color: FAINT, marginBottom: 12 }}>Header row: <select style={{ fontSize: 12 }} value={headerIdx} onChange={(e) => { const h = Number(e.target.value); setHeaderIdx(h); setMap(guess(rows[h] || [])) }}>{rows.slice(0, 15).map((r, i) => <option key={i} value={i}>Row {i + 1}: {r.filter(Boolean).slice(0, 4).join(" · ").slice(0, 60)}</option>)}</select></div>
 
-          {(map.date == null || map.hours == null) ? <div style={s.alert("warning")}>Pick which column is the date and which is the hours (Duration in QuickBooks).</div> : !entries.length ? <div style={s.alert("warning")}>No rows with a date and hours were found under that header row.</div> : <>
+          {(map.date == null || map.hours == null) ? <div style={s.alert("warning")}>Pick which column is the date and which is the hours (Duration in QuickBooks).</div> : !entries.length ? <div style={s.alert("warning")}>No rows with a date and hours were found under that header row. First values found: date column {JSON.stringify((rows.slice(headerIdx + 1, headerIdx + 4).map((r) => r[map.date] ?? "")))}, hours column {JSON.stringify((rows.slice(headerIdx + 1, headerIdx + 4).map((r) => r[map.hours] ?? "")))}.</div> : <>
             <div style={{ fontWeight: 800, color: INK, fontSize: 13, margin: "6px 0" }}>People in the file</div>
             <div style={{ border: `1px solid ${BORDER}`, borderRadius: 12, overflow: "hidden", marginBottom: 12 }}>
               {byName.map((g) => (

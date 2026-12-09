@@ -24,6 +24,10 @@ const tm = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minu
 const tmx = (x, k) => (x.imported ? "" : tm(x[k]))   // imported days have hours but no clock times
 const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
+// QuickBooks service names: keep the useful last part ("Labor Rate:Apprentice Labor Hours" -> "Apprentice Labor Hours")
+// and drop generic ones that say nothing about the work.
+const cleanService = (v) => { const t = String(v || "").split(":").pop().trim(); return /^(hours?|labor|labor rate|apprentice labor hours|journeyman labor hours|labor hours)$/i.test(t) ? "" : t }
+
 // Supabase returns at most 1000 rows per request, so page through.
 async function all(build) {
   const out = []
@@ -54,7 +58,7 @@ async function loadPerson(emp) {
     return { ...l, day, hours: h, long: h > LONG, did: [l.notes, ...(work[key(l.job_id, day)] || [])].map((x) => String(x || "").trim()).filter(Boolean) }
   })
   // QuickBooks history: one row per day entry, shown in the log like a shift without clock times.
-  const imported = imports.map((x) => ({ id: x.id, imported: true, batch_id: x.batch_id, file_name: x.file_name, day: x.work_date, clock_in: `${x.work_date}T12:00:00`, clock_out: `${x.work_date}T12:00:00`, hours: Number(x.hours), long: false, job_name: x.job_name || x.customer_name || "Imported", customer_name: x.job_name ? x.customer_name : "", site_address: "", is_service: false, did: [x.service, x.memo].map((t) => String(t || "").trim()).filter(Boolean) }))
+  const imported = imports.map((x) => ({ id: x.id, imported: true, batch_id: x.batch_id, file_name: x.file_name, day: x.work_date, clock_in: `${x.work_date}T12:00:00`, clock_out: `${x.work_date}T12:00:00`, hours: Number(x.hours), long: false, job_name: x.job_name || x.customer_name || "Imported", customer_name: x.job_name ? x.customer_name : "", site_address: "", is_service: false, did: [cleanService(x.service), x.memo].map((t) => String(t || "").trim()).filter(Boolean) }))
   const all2 = [...shifts, ...imported].sort((a, b) => (a.day === b.day ? (a.clock_in < b.clock_in ? -1 : 1) : a.day < b.day ? -1 : 1)).reverse()
   const open = logs.find((l) => !l.clock_out) || null
   const batches = Object.values(imports.reduce((a, x) => { const b = (a[x.batch_id] ||= { id: x.batch_id, file: x.file_name, hours: 0, n: 0, from: x.work_date, to: x.work_date, at: x.created_at }); b.hours += Number(x.hours); b.n++; if (x.work_date < b.from) b.from = x.work_date; if (x.work_date > b.to) b.to = x.work_date; return a }, {}))
