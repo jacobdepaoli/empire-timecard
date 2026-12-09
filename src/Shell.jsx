@@ -10,7 +10,7 @@ import { TOOLS } from "./tools/registry.js"
 import { upcomingCelebrations } from "./tools/crew/Crew.jsx"
 import { wallpaperUrl } from "./settings.jsx"
 import { pushSupport, enablePush } from "./push.js"
-import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, seenSince, setIconBadge } from "./home.js"
+import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, glassVars, seenSince, setIconBadge } from "./home.js"
 
 const wrap = { maxWidth: 1040, margin: "0 auto", padding: "0 clamp(14px,4vw,28px)" }
 
@@ -188,7 +188,7 @@ export function Home({ user, onLogout }) {
         <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
           <button onClick={() => go("settings/home")} style={{ ...s.btnGhost, padding: "4px 8px", fontSize: 12.5, display: "flex", alignItems: "center", gap: 5, color: wall ? "#fff" : MUTED, textShadow: wall ? "0 1px 3px rgba(0,0,0,.7)" : "none" }}><Icon name="edit" size={13} color={wall ? "#fff" : MUTED} /> Customize</button>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(46%, 230px), 1fr))", gap: 12 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(46%, 230px), 1fr))", gap: 12, ...glassVars(layout) }}>
           {mine.map((t) => {
             const b = badges[t.id]
             return (

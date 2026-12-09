@@ -46,6 +46,12 @@ export const tileIconColor = (t, layout = {}) => {
   const c = tileColor(t, layout)
   return layout.tile === "glass" ? (/^#f{3}(f{3})?$/i.test(c) ? "#1C1B17" : "#FFFFFF") : c
 }
+// Glass transparency (My settings sliders, 0 = most solid, 100 = clear). Defaults match the original look.
+export const GLASS_DEFAULT = { icons: 30, cards: 40 }
+export const glassVars = (layout = {}) => {
+  const g = { ...GLASS_DEFAULT, ...(layout.glass || {}) }
+  return { "--gl-t": String(1 - g.icons / 100), "--gl-c": String(1 - g.cards / 100) }
+}
 export const tileVars = (t, layout = {}) => (layout.tile === "glass" ? { "--tint": tileColor(t, layout) } : {})
 
 // Remember that this person opened a tool (clears its "new" badge everywhere they sign in).

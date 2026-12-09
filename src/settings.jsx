@@ -6,7 +6,7 @@ import { Icon } from "./ui.jsx"
 import { compressImage } from "./photos.js"
 import { pushSupport, enablePush, disablePush, devicePushOn } from "./push.js"
 import { TOOLS } from "./tools/registry.js"
-import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
+import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, glassVars, GLASS_DEFAULT, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
 
 export const NOTIFY_DEFAULTS = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true }
 const WALL_BUCKET = "wallpapers"
@@ -195,6 +195,9 @@ function HomeLayout({ user, saveMe, flash }) {
   const saveName = (id) => save({ names: { ...(layout.names || {}), [id]: (names[id] || "").slice(0, 28) } })
   const reset = async () => { if (window.confirm("Put the Home screen back to the standard layout?")) { await saveMe({ home_layout: {} }); applyFont("inter"); setNames({}); flash("Home screen reset.") } }
   const style = layout.tile || "3d"
+  // Glass sliders: move freely, save when let go.
+  const [glass, setGlass] = useState({ ...GLASS_DEFAULT, ...(layout.glass || {}) })
+  const saveGlass = () => save({ glass })
 
   return (
     <Section icon="grid" title="Home screen" sub="Arrange your tiles, rename them, and pick colors and a font. Only you see this.">
@@ -206,6 +209,27 @@ function HomeLayout({ user, saveMe, flash }) {
           </button>
         ))}
       </div>
+
+      {style === "glass" && (
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 150px", gap: 14, alignItems: "center", marginBottom: 16, ...glassVars({ glass }) }}>
+          <div>
+            {[["icons", "Icon transparency"], ["cards", "Card transparency"]].map(([k, l]) => (
+              <div key={k} style={{ marginBottom: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 700, color: TEXT, marginBottom: 4 }}><span>{l}</span><span style={{ color: MUTED }}>{glass[k]}%</span></div>
+                <input type="range" min="0" max="95" step="5" value={glass[k]} onChange={(e) => setGlass({ ...glass, [k]: Number(e.target.value) })} onPointerUp={saveGlass} onKeyUp={saveGlass} onTouchEnd={saveGlass} style={{ width: "100%", accentColor: G }} />
+              </div>
+            ))}
+            <button style={{ ...s.btnGhost, padding: 0, fontSize: 12, color: GD, fontWeight: 700 }} onClick={() => { setGlass(GLASS_DEFAULT); save({ glass: GLASS_DEFAULT }) }}>Back to default</button>
+          </div>
+          {/* live preview over a busy background so the see-through shows */}
+          <div style={{ borderRadius: 14, padding: 12, background: "repeating-linear-gradient(125deg,#2b5876 0 18px,#f7b267 18px 36px,#4e4376 36px 54px)" }}>
+            <div className="glasscard" style={{ borderRadius: 12, padding: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+              <span className="tile3d glass" style={{ width: 38, height: 38, borderRadius: 11, "--tint": "#6CC36C" }}><Icon name="bolt" size={18} color="#FFFFFF" /></span>
+              <div style={{ fontWeight: 800, fontSize: 13, color: INK }}>Preview</div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", color: MUTED, marginBottom: 6 }}>Font (whole app)</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8, marginBottom: 16 }}>
