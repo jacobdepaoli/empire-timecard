@@ -1,5 +1,6 @@
 // ─── Announcements: admins post; everyone confirms ("Got it") and comments ───
 import { useEffect, useState } from "react"
+import { UrgentAdmin } from "./Urgent.jsx"
 import { supabase } from "../../supabase.js"
 import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, WARN, WSOFT, DANGER, SURFACE } from "../../theme.js"
 import { Icon, Modal, Avatar, pushNotification } from "../../ui.jsx"
@@ -80,6 +81,7 @@ export default function Announcements({ user }) {
         <div><div style={s.pageTitle}>Announcements</div><div style={s.pageSub}>{user.is_admin ? "Post news to the crew and see who's confirmed." : "Company news. Tap “Got it” so the office knows you saw it."}</div></div>
         {user.is_admin && <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 18px", display: "flex", alignItems: "center", gap: 6 }} onClick={() => setEdit({ title: "", body: "", pinned: false })}><Icon name="plus" size={15} color="#fff" /> New Announcement</button>}
       </div>
+      {user.is_admin && <UrgentAdmin user={user} />}
 
       {!loading && items.length === 0 && (
         <div style={{ ...s.card, textAlign: "center", padding: 48, color: MUTED }}>

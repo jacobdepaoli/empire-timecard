@@ -10,6 +10,7 @@ import { TOOLS } from "./tools/registry.js"
 import { upcomingCelebrations } from "./tools/crew/Crew.jsx"
 import { wallpaperUrl } from "./settings.jsx"
 import { pushSupport, enablePush } from "./push.js"
+import { useUrgent, UrgentOverlay, UrgentBanner } from "./tools/announcements/Urgent.jsx"
 import { arrangeTools, tileName, tileDesc, tileColor, tileIconColor, tileVars, glassVars, tileText, seenSince, setIconBadge } from "./home.js"
 
 const wrap = { maxWidth: 1040, margin: "0 auto", padding: "0 clamp(14px,4vw,28px)" }
@@ -126,6 +127,7 @@ export function Home({ user, onLogout }) {
     return () => { alive = false; clearInterval(iv); supabase.removeChannel(ch); document.removeEventListener("visibilitychange", onShow) }
   }, [user.id])
 
+  const urgent = useUrgent(user)
   const first = user.name.split(" ")[0]
   const layout = user.home_layout || {}
   const mine = arrangeTools(tools, layout)
@@ -136,6 +138,7 @@ export function Home({ user, onLogout }) {
         <div aria-hidden style={{ position: "fixed", inset: 0, zIndex: 0, background: `center / cover no-repeat url("${wall}")` }} />
         <div aria-hidden style={{ position: "fixed", inset: 0, zIndex: 0, background: "linear-gradient(180deg, rgba(0,0,0,.45) 0%, rgba(0,0,0,.18) 40%, rgba(0,0,0,.35) 100%)" }} />
       </>}
+      <UrgentOverlay alert={urgent.pending[0]} count={urgent.pending.length} onAck={urgent.ack} />
       <div style={{ position: "relative", zIndex: 1 }}>
       <TopBar user={user} onLogout={onLogout}><Logo height={44} variant="dark" /></TopBar>
       <div style={{ background: wall ? "transparent" : `radial-gradient(700px 260px at 15% 0%, rgba(74,160,74,.22), transparent 70%), ${SIDE}`, paddingBottom: 54 }}>
@@ -146,6 +149,7 @@ export function Home({ user, onLogout }) {
       </div>
 
       <div style={{ ...wrap, marginTop: -36, paddingBottom: "calc(48px + env(safe-area-inset-bottom))" }}>
+        {urgent.banners.map((a) => <UrgentBanner key={a.id} a={a} />)}
         {askPush && (
           <div style={{ ...s.card, display: "flex", alignItems: "center", gap: 14, borderLeft: `4px solid ${G}`, marginBottom: 16, flexWrap: "wrap" }}>
             <div style={{ width: 42, height: 42, borderRadius: 12, background: GSOFT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon name="bell" size={20} color={GD} /></div>

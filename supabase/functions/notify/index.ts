@@ -5,7 +5,8 @@
 //   { action: "test" } + user JWT            → "Notifications are on" to the caller's devices
 //   { event: ..., row | rows } + x-cron-key  → announcement, schedule, message, timeoff_request,
 //                                              timeoff_decision, suggestion_new, suggestion_update,
-//                                              timecard_stage (trigger), payroll_daily (pg_cron, once a day)
+//                                              timecard_stage (trigger), payroll_daily (pg_cron, once a day),
+//                                              urgent (admin urgent update: everyone in the audience, ignores settings)
 // verify_jwt = false (triggers and public_key have no user login; test checks the JWT itself).
 import { createClient } from "npm:@supabase/supabase-js@2"
 import { generateVapid, sendPush, type Vapid } from "./webpush.ts"
@@ -51,7 +52,7 @@ async function deliver(ids: string[], pref: string | null, msg: Msg) {
   let sent = 0
   await Promise.all((subs || []).map(async (s: any) => {
     try {
-      const r = await sendPush(s, msg, v, pref === "messages" ? "high" : "normal")
+      const r = await sendPush(s, msg, v, pref === "messages" || String(msg.tag || "").startsWith("urgent") ? "high" : "normal")
       if (r.status === 404 || r.status === 410) await db.from("push_subscriptions").delete().eq("id", s.id)   // device unsubscribed
       else if (r.status >= 200 && r.status < 300) { sent++; await db.from("push_subscriptions").update({ last_ok_at: new Date().toISOString() }).eq("id", s.id) }
       else console.error("push", r.status, r.text)
@@ -167,6 +168,10 @@ async function handle(ev: any) {
       if (r.stage === "approved") return deliver([r.employee_id], "timecards", { title: "Your timecard is approved ✓", body: `${per}: ${hrs(r.total_hours)}. Approved by ${r.final_name || "the office"}.`, url, tag })
       if (r.stage === "returned") return deliver([r.employee_id], "timecards", { title: "Your timecard needs a fix", body: `${per}: ${clip(r.return_note, 120)} (${r.returned_by || "office"}). Fix it and sign again.`, url, tag: `tc-ret-${r.id}` })
       return { skipped: `stage ${r.stage}` }
+    }
+    case "urgent": {
+      const ids = r.audience === "people" ? (r.people || []) : await activeIds()
+      return deliver(ids.filter((id: string) => id !== r.created_by), null, { title: `🚨 ${clip(r.title, 80)}`, body: clip(r.body) || "Open Empire Hub to read and acknowledge it.", url: "/#/", tag: `urgent-${r.id}` })
     }
     case "payroll_daily":
       return payrollDaily()
