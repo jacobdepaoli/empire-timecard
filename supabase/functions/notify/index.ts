@@ -4,7 +4,8 @@
 //   { action: "public_key" }                 → the VAPID public key browsers subscribe with (no login)
 //   { action: "test" } + user JWT            → "Notifications are on" to the caller's devices
 //   { event: ..., row | rows } + x-cron-key  → announcement, schedule, message, timeoff_request,
-//                                              timeoff_decision, suggestion_new, suggestion_update
+//                                              timeoff_decision, suggestion_new, suggestion_update,
+//                                              timecard_stage (trigger), payroll_daily (pg_cron, once a day)
 // verify_jwt = false (triggers and public_key have no user login; test checks the JWT itself).
 import { createClient } from "npm:@supabase/supabase-js@2"
 import { generateVapid, sendPush, type Vapid } from "./webpush.ts"
@@ -15,7 +16,7 @@ const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } })
 
 // What each person gets unless they change it in My settings.
-const DEFAULTS: Record<string, boolean> = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true }
+const DEFAULTS: Record<string, boolean> = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true, timecards: true }
 const wants = (e: any, key: string) => { const v = e.notify_prefs?.[key]; return v === undefined || v === null ? DEFAULTS[key] : !!v }
 
 async function getSecret(key: string) { const { data } = await db.from("app_secrets").select("value").eq("key", key).maybeSingle(); return data?.value || "" }
@@ -65,6 +66,44 @@ const time = (t: string) => { if (!t) return ""; const [h, m] = t.split(":").map
 const range = (a: string, b: string) => (a === b || !b ? day(a) : `${day(a)} to ${day(b)}`)
 const todayPT = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date())
 const STATUS: Record<string, string> = { new: "New", planned: "Planned", in_progress: "In progress", done: "Done", declined: "Not planned" }
+
+// ─── Timecards: pay periods and the three approval steps ───────────────────────
+const addDays = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
+const diffDays = (a: string, b: string) => Math.round((new Date(a + "T12:00:00Z").getTime() - new Date(b + "T12:00:00Z").getTime()) / 864e5)
+const period = (start: string, end: string) => range(start, end)
+const hrs = (n: unknown) => `${Number(n || 0).toFixed(1)} hrs`
+
+async function payrollDaily() {
+  const { data: s } = await db.from("payroll_settings").select("*").eq("id", 1).maybeSingle()
+  if (!s) return { skipped: "no settings" }
+  const today = todayPT()
+  const n = Math.floor(diffDays(today, s.period_anchor) / s.period_days)
+  const start = addDays(s.period_anchor, (n - 1) * s.period_days), end = addDays(start, s.period_days - 1)   // the last period that has ended
+  const since = diffDays(today, end)   // 1 = the Sunday right after it ended
+  const out: any = { start, end, since }
+  const { data: cards } = await db.from("timecards").select("id,employee_id,employee_name,stage,total_hours").eq("week_start", start)
+  // 1) Employees: sign it. First notice the day after the period ends, reminders the next 3 days.
+  if (since >= 1 && since <= 4) {
+    const { data: emps } = await db.from("employees").select("id,name").eq("active", true).eq("is_owner", false)
+    const { data: logs } = await db.from("time_logs").select("employee_id,clock_in,clock_out").gte("clock_in", addDays(start, -1) + "T00:00:00Z").lte("clock_in", addDays(end, 1) + "T23:59:59Z").not("clock_out", "is", null)
+    const dayOf = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(iso))
+    const tot = new Map<string, number>()
+    for (const l of logs || []) { const d = dayOf(l.clock_in); if (d < start || d > end) continue; tot.set(l.employee_id, (tot.get(l.employee_id) || 0) + (new Date(l.clock_out).getTime() - new Date(l.clock_in).getTime()) / 36e5) }
+    const done = new Map((cards || []).map((c: any) => [c.employee_id, c.stage]))
+    const todo = (emps || []).filter((e: any) => tot.get(e.id) && (!done.has(e.id) || done.get(e.id) === "returned"))
+    out.sign = await Promise.all(todo.map((e: any) => deliver([e.id], "timecards", {
+      title: since === 1 ? "Time to sign your timecard" : "Reminder: sign your timecard",
+      body: `Pay period ${period(start, end)}: ${hrs(tot.get(e.id))}. Review it and sign in TimeCard.`, url: "/#/timecard/timecards", tag: `tc-sign-${start}`,
+    })))
+  }
+  // 2) Approvers: daily nudge while cards from this period are waiting on them (up to 10 days).
+  if (since >= 1 && since <= 10) {
+    const atMgr = (cards || []).filter((c: any) => c.stage === "manager"), atFinal = (cards || []).filter((c: any) => c.stage === "final")
+    if (atMgr.length && s.manager_id) out.mgr = await deliver([s.manager_id], "timecards", { title: `${atMgr.length} timecard${atMgr.length > 1 ? "s" : ""} to approve`, body: `${atMgr.map((c: any) => c.employee_name.split(" ")[0]).join(", ")} · ${period(start, end)}`, url: "/#/timecard/timecards", tag: `tc-mgr-${start}` })
+    if (atFinal.length) out.fin = await deliver(s.final_ids || [], "timecards", { title: `${atFinal.length} timecard${atFinal.length > 1 ? "s" : ""} ready for final approval`, body: `${atFinal.map((c: any) => c.employee_name.split(" ")[0]).join(", ")} · ${period(start, end)}`, url: "/#/timecard/timecards", tag: `tc-final-${start}` })
+  }
+  return out
+}
 
 async function handle(ev: any) {
   const r = ev.row || {}
@@ -117,6 +156,20 @@ async function handle(ev: any) {
       const admins = (await activeIds((q) => q.eq("is_admin", true))).filter((id: string) => id !== r.author_id)
       return deliver(admins, "suggestions", { title: "💡 New suggestion", body: `${r.author_name}: ${clip(r.title, 120)}`, url: `/#/suggestions/${r.id}`, tag: `sug-${r.id}` })
     }
+    case "timecard_stage": {
+      const o = ev.old || {}
+      if (o.stage === r.stage && o.submitted_at === r.submitted_at) return { skipped: "no change" }
+      const { data: s } = await db.from("payroll_settings").select("manager_id,final_ids").eq("id", 1).maybeSingle()
+      const per = r.period_end ? period(r.week_start, r.period_end) : day(r.week_start)
+      const url = "/#/timecard/timecards", tag = `tc-${r.id}`
+      if (r.stage === "manager") return deliver([s?.manager_id].filter((id) => id && id !== r.employee_id), "timecards", { title: "Timecard to approve", body: `${r.employee_name} signed ${hrs(r.total_hours)} for ${per}.`, url, tag })
+      if (r.stage === "final") return deliver((s?.final_ids || []).filter((id: string) => id !== r.employee_id), "timecards", { title: "Timecard ready for final approval", body: `${r.employee_name}: ${hrs(r.total_hours)} for ${per}${r.mgr_name ? `, approved by ${r.mgr_name.split(" ")[0]}` : ""}.`, url, tag })
+      if (r.stage === "approved") return deliver([r.employee_id], "timecards", { title: "Your timecard is approved ✓", body: `${per}: ${hrs(r.total_hours)}. Approved by ${r.final_name || "the office"}.`, url, tag })
+      if (r.stage === "returned") return deliver([r.employee_id], "timecards", { title: "Your timecard needs a fix", body: `${per}: ${clip(r.return_note, 120)} (${r.returned_by || "office"}). Fix it and sign again.`, url, tag: `tc-ret-${r.id}` })
+      return { skipped: `stage ${r.stage}` }
+    }
+    case "payroll_daily":
+      return payrollDaily()
     case "suggestion_update":
       if (!r.author_id) return { skipped: "no author" }
       return deliver([r.author_id], "suggestions", { title: `💡 Your suggestion: ${STATUS[r.status] || r.status}`, body: r.response ? `${clip(r.title, 60)} · ${clip(r.response, 120)}` : clip(r.title, 140), url: `/#/suggestions/${r.id}`, tag: `sug-${r.id}` })

@@ -70,7 +70,7 @@ export function Home({ user, onLogout }) {
       const d0 = new Date(), todayIso = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, "0")}-${String(d0.getDate()).padStart(2, "0")}`
       const since = (k) => seenSince(user, k)
       const none = Promise.resolve({ count: 0 })
-      const [{ data: anns }, { data: reads }, { data: open }, { data: sched }, pend, { data: inbox }, sugg, plans, res, jobUp, schedNew, ptoMine] = await Promise.all([
+      const [{ data: anns }, { data: reads }, { data: open }, { data: sched }, pend, { data: inbox }, sugg, plans, res, jobUp, schedNew, ptoMine, { data: tcs }, { data: pay }] = await Promise.all([
         supabase.from("announcements").select("id,title,author_id,created_at,pinned,kind").order("created_at", { ascending: false }).limit(50),
         supabase.from("announcement_reads").select("announcement_id").eq("employee_id", user.id),
         user.is_owner ? Promise.resolve({ data: null }) : supabase.from("time_logs").select("job_name,clock_in").eq("employee_id", user.id).is("clock_out", null).maybeSingle(),
@@ -84,6 +84,9 @@ export function Home({ user, onLogout }) {
         supabase.from("job_updates").select("id", { count: "exact", head: true }).gt("created_at", since("jobs")).neq("author_id", user.id),
         supabase.from("schedule_entries").select("id", { count: "exact", head: true }).eq("employee_id", user.id).gte("work_date", todayIso).gt("created_at", since("schedule")),
         user.is_admin ? none : supabase.from("pto_requests").select("id", { count: "exact", head: true }).eq("employee_id", user.id).gt("reviewed_at", since("timeoff")),
+        // Timecards waiting on this person (approvers) or sent back to them
+        user.is_owner ? Promise.resolve({ data: [] }) : supabase.from("timecards").select("employee_id,stage").in("stage", ["manager", "final", "returned"]),
+        supabase.from("payroll_settings").select("manager_id,final_ids").eq("id", 1).maybeSingle(),
       ])
       const unreadMsgs = (inbox || []).reduce((n, c) => n + (c.unread || 0), 0)
       const pendCount = pend?.count || 0
@@ -92,9 +95,11 @@ export function Home({ user, onLogout }) {
       const todo = (anns || []).filter((a) => a.kind !== "celebration" && a.author_id !== user.id && !seen.has(a.id))
       setUnread(todo[0] || null)
       const n = (r) => r?.count || 0
+      const fin = pay?.final_ids || [], mgr = pay?.manager_id
+      const tcCount = (tcs || []).filter((c) => (c.stage === "returned" && c.employee_id === user.id) || (c.employee_id !== user.id && ((c.stage === "manager" && (user.id === mgr || fin.includes(user.id))) || (c.stage === "final" && fin.includes(user.id))))).length
       const next = {
         announcements: todo.length ? { count: todo.length } : null,
-        timecard: open ? { status: `On the clock · ${open.job_name}`, since: open.clock_in } : null,
+        timecard: open || tcCount ? { status: open ? `On the clock · ${open.job_name}` : "", since: open?.clock_in, count: tcCount } : null,
         schedule: sched?.length || n(schedNew) ? { status: sched?.length ? `Today: ${sched.map((x) => x.jobs?.name || x.label).join(", ")}` : "", count: n(schedNew) } : null,
         timeoff: pendCount + n(ptoMine) ? { count: pendCount + n(ptoMine) } : null,
         messages: unreadMsgs ? { count: unreadMsgs } : null,

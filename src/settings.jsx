@@ -8,7 +8,7 @@ import { pushSupport, enablePush, disablePush, devicePushOn } from "./push.js"
 import { TOOLS } from "./tools/registry.js"
 import { arrangeTools, tileName, tileDesc, tileColor, tileIconColor, tileVars, glassVars, GLASS_DEFAULT, TEXT_COLORS, tileText, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
 
-export const NOTIFY_DEFAULTS = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true }
+export const NOTIFY_DEFAULTS = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true, timecards: true }
 const WALL_BUCKET = "wallpapers"
 
 // Resolve the saved choice to light/dark and put it on <html> (theme.js reads data-theme).
@@ -101,6 +101,7 @@ export function MySettings({ user, setUser, section }) {
   const TYPES = [
     ["announcements", "Announcements", "New posts from the office"],
     ["schedule", "My schedule", "When you're put on the schedule or it changes"],
+    ["timecards", "Timecards", "When it's time to sign, when one needs your approval, and when yours is approved or sent back"],
     ["messages", "Direct and group messages", "Messages sent to you or a group you're in"],
     ["channels", "Channel messages", "Every message in crew-wide channels (can be a lot)"],
     ["timeoff", "Time off", user.is_admin ? "New requests from the crew, and answers to yours" : "When your request is approved or denied"],

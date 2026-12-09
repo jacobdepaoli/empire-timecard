@@ -9,6 +9,7 @@ import {
   toLocalDate, toLocalTime, combineLocal,
 } from "../../util.js"
 import { loadGoogleMaps, DEFAULT_CENTER } from "../../maps.js"
+import Timecards from "./Timecards.jsx"
 import { pushNotification, requestNotificationPermission, Logo, Icon, Modal, SignaturePad, Avatar } from "../../ui.jsx"
 
 const BILL_RATE = 120
@@ -891,104 +892,6 @@ function AddEntryModal({ emps, jobs, onClose, onSaved }) {
       </div>
       <div style={s.field}><label style={s.label}>Notes</label><input style={s.input} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></div>
       <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button style={s.btnSecondary} onClick={onClose}>Cancel</button><button style={{ ...s.btnPrimary, width: "auto", padding: "10px 22px" }} onClick={save}>Add Entry</button></div>
-    </Modal>
-  )
-}
-
-// ─── Timecards (weekly sign-off) ──────────────────────────────────────────────
-function Timecards({ user }) {
-  const [weeks, setWeeks] = useState([]); const [cards, setCards] = useState([]); const [sign, setSign] = useState(null)
-  const load = async () => {
-    if (user.is_admin) {
-      const { data } = await supabase.from("timecards").select("*").order("week_start", { ascending: false })
-      setCards(data || [])
-    } else {
-      const since = new Date(); since.setDate(since.getDate() - 56)
-      const { data: logs } = await supabase.from("time_logs").select("*").eq("employee_id", user.id).not("clock_out", "is", null).gte("clock_in", since.toISOString()).order("clock_in", { ascending: false })
-      const { data: tc } = await supabase.from("timecards").select("*").eq("employee_id", user.id)
-      const map = {}
-      ;(logs || []).forEach((l) => { const w = weekStart(l.clock_in); (map[w] ||= { week: w, hours: 0, entries: [] }); map[w].hours += durationHours(l.clock_in, l.clock_out); map[w].entries.push(l) })
-      const arr = Object.values(map).sort((a, b) => b.week.localeCompare(a.week)).map((w) => ({ ...w, card: (tc || []).find((c) => c.week_start === w.week) }))
-      setWeeks(arr)
-    }
-  }
-  useEffect(() => { load() }, [])
-  const approve = async (c) => { await supabase.from("timecards").update({ status: "Approved", approved_by: user.name, approved_at: new Date().toISOString() }).eq("id", c.id); await pushNotification("Timecard Approved", `${c.employee_name}'s week of ${weekLabel(c.week_start)} approved.`); load() }
-
-  if (user.is_admin) {
-    return (
-      <div>
-        <div style={s.pageHeader}><div><div style={s.pageTitle}>Timecards</div><div style={s.pageSub}>{cards.length} submitted · {cards.filter((c) => c.status === "Submitted").length} awaiting approval</div></div></div>
-        <div style={s.card}>
-          <table style={s.table}>
-            <thead><tr><th style={s.th}>Employee</th><th style={s.th}>Week</th><th style={s.th}>Hours</th><th style={s.th}>Status</th><th style={s.th}>Signature</th><th style={s.th}></th></tr></thead>
-            <tbody>
-              {cards.map((c) => (
-                <tr key={c.id}>
-                  <td style={{ ...s.td, fontWeight: 600 }}>{c.employee_name}</td>
-                  <td style={s.td}>{weekLabel(c.week_start)}</td>
-                  <td style={{ ...s.td, color: GD, fontWeight: 700 }}>{Number(c.total_hours).toFixed(1)}</td>
-                  <td style={s.td}><span style={s.badge(c.status === "Approved" ? GD : WARN, c.status === "Approved" ? GSOFT : "#fdf3e3")}>{c.status}</span></td>
-                  <td style={s.td}>{c.signature ? <img src={c.signature} alt="" style={{ height: 30 }} /> : "—"}</td>
-                  <td style={s.td}>{c.status === "Submitted" && <button style={{ ...s.btnPrimary, width: "auto", padding: "8px 16px" }} onClick={() => approve(c)}>Approve</button>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {cards.length === 0 && <div style={{ textAlign: "center", color: MUTED, padding: 40 }}>No timecards submitted yet.</div>}
-        </div>
-      </div>
-    )
-  }
-  return (
-    <div>
-      <div style={s.pageHeader}><div><div style={s.pageTitle}>My Timecards</div><div style={s.pageSub}>Review and sign off on your weekly hours</div></div></div>
-      <div style={{ display: "grid", gap: 12 }}>
-        {weeks.map((w) => (
-          <div key={w.week} style={{ ...s.card, marginBottom: 0, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: 16, color: INK }}>{weekLabel(w.week)}</div>
-              <div style={{ fontSize: 13, color: MUTED }}>{w.entries.length} entries · <span style={{ color: GD, fontWeight: 700 }}>{w.hours.toFixed(1)} hrs</span></div>
-            </div>
-            {w.card ? <span style={s.badge(w.card.status === "Approved" ? GD : WARN, w.card.status === "Approved" ? GSOFT : "#fdf3e3")}>{w.card.status === "Approved" ? "✓ Approved" : "Submitted"}</span>
-              : <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 20px", display: "flex", alignItems: "center", gap: 6 }} onClick={() => setSign(w)}><Icon name="pen" size={14} color="#fff" /> Review &amp; Sign</button>}
-          </div>
-        ))}
-        {weeks.length === 0 && <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40 }}>No completed hours in the last 8 weeks.</div>}
-      </div>
-      {sign && <SignTimecardModal user={user} week={sign} onClose={() => setSign(null)} onSaved={() => { setSign(null); load() }} />}
-    </div>
-  )
-}
-
-function SignTimecardModal({ user, week, onClose, onSaved }) {
-  const sigRef = useRef(null); const [saving, setSaving] = useState(false); const [err, setErr] = useState("")
-  const submit = async () => {
-    if (sigRef.current?.isEmpty()) return setErr("Please sign to certify your hours.")
-    setSaving(true)
-    const { error } = await supabase.from("timecards").upsert({
-      employee_id: user.id, employee_name: user.name, week_start: week.week, total_hours: +week.hours.toFixed(2),
-      entries: week.entries.map((e) => ({ job: e.job_name, in: e.clock_in, out: e.clock_out, hrs: durationHours(e.clock_in, e.clock_out) })),
-      status: "Submitted", signature: sigRef.current.toDataURL(), submitted_at: new Date().toISOString(),
-    }, { onConflict: "employee_id,week_start" })
-    setSaving(false)
-    if (error) return setErr("Failed to submit. Try again.")
-    await pushNotification("Timecard Submitted", `${user.name} signed off ${week.hours.toFixed(1)} hrs for ${weekLabel(week.week)}.`)
-    onSaved()
-  }
-  return (
-    <Modal title={`Timecard — ${weekLabel(week.week)}`} onClose={onClose}>
-      {err && <div style={s.alert("error")}>{err}</div>}
-      <div style={{ border: `1px solid ${BORDER}`, borderRadius: 10, overflow: "hidden", marginBottom: 16 }}>
-        <table style={s.table}><thead><tr><th style={s.th}>Job</th><th style={s.th}>Date</th><th style={s.th}>In</th><th style={s.th}>Out</th><th style={{ ...s.th, textAlign: "right" }}>Hrs</th></tr></thead>
-          <tbody>{week.entries.map((e) => <tr key={e.id}><td style={s.td}>{e.job_name}</td><td style={{ ...s.td, color: MUTED }}>{fmtDate(e.clock_in)}</td><td style={{ ...s.td, fontSize: 12 }}>{fmtTime(e.clock_in)}</td><td style={{ ...s.td, fontSize: 12 }}>{fmtTime(e.clock_out)}</td><td style={{ ...s.td, textAlign: "right" }}>{durationHours(e.clock_in, e.clock_out).toFixed(1)}</td></tr>)}</tbody>
-        </table>
-      </div>
-      <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, fontSize: 17, marginBottom: 16 }}><span>Total</span><span style={{ color: GD }}>{week.hours.toFixed(1)} hrs</span></div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}><label style={s.label}>Your Signature</label><button style={s.btnGhost} onClick={() => sigRef.current?.clear()}>Clear</button></div>
-      <SignaturePad ref={sigRef} height={110} />
-      <div style={{ fontSize: 12, color: MUTED, margin: "6px 0 16px" }}>By signing, you certify these hours are accurate.</div>
-      <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button style={s.btnSecondary} onClick={onClose}>Cancel</button><button style={{ ...s.btnPrimary, width: "auto", padding: "10px 22px" }} onClick={submit} disabled={saving}>{saving ? "Submitting…" : "Submit Timecard"}</button></div>
     </Modal>
   )
 }
