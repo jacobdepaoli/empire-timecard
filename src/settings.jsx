@@ -6,7 +6,7 @@ import { Icon } from "./ui.jsx"
 import { compressImage } from "./photos.js"
 import { pushSupport, enablePush, disablePush, devicePushOn } from "./push.js"
 import { TOOLS } from "./tools/registry.js"
-import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, glassVars, GLASS_DEFAULT, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
+import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, glassVars, GLASS_DEFAULT, TEXT_COLORS, tileText, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
 
 export const NOTIFY_DEFAULTS = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true }
 const WALL_BUCKET = "wallpapers"
@@ -225,7 +225,7 @@ function HomeLayout({ user, saveMe, flash }) {
           <div style={{ borderRadius: 14, padding: 12, background: "repeating-linear-gradient(125deg,#2b5876 0 18px,#f7b267 18px 36px,#4e4376 36px 54px)" }}>
             <div className="glasscard" style={{ borderRadius: 12, padding: 10, display: "flex", flexDirection: "column", gap: 6 }}>
               <span className="tile3d glass" style={{ width: 38, height: 38, borderRadius: 11, "--tint": "#6CC36C" }}><Icon name="bolt" size={18} color="#FFFFFF" /></span>
-              <div style={{ fontWeight: 800, fontSize: 13, color: INK }}>Preview</div>
+              <div style={{ fontWeight: 800, fontSize: 13, color: INK, ...tileText(layout)?.title }}>Preview</div>
             </div>
           </div>
         </div>
@@ -239,6 +239,15 @@ function HomeLayout({ user, saveMe, flash }) {
             <div style={{ fontWeight: 800, fontSize: 17 }}>Aa Empire</div><div style={{ fontSize: 12 }}>{f.label}</div>
           </button>
         })}
+      </div>
+
+      <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", color: MUTED, marginBottom: 6 }}>Tile text color</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 16 }}>
+        {TEXT_COLORS.map((c) => { const on = (layout.text || "") === c; return (
+          <button key={c || "auto"} title={c || "Automatic (matches light or dark mode)"} onClick={() => save({ text: c })} style={{ minWidth: 34, height: 34, padding: c ? 0 : "0 10px", borderRadius: 17, background: c || SURFACE, border: on ? `3px solid ${G}` : `1px solid ${BORDER}`, boxShadow: "inset 0 0 0 2px rgba(0,0,0,.08)", fontSize: 12, fontWeight: 700, color: TEXT, cursor: "pointer" }}>{c ? "" : "Auto"}</button>) })}
+        <label title="Pick any color" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: MUTED, cursor: "pointer" }}>
+          <input type="color" value={/^#[0-9a-f]{6}$/i.test(layout.text || "") ? layout.text : "#ffffff"} onChange={(e) => { const v = e.target.value; clearTimeout(window.__ehTextT); window.__ehTextT = setTimeout(() => save({ text: v }), 400) }} style={{ width: 34, height: 34, padding: 0, border: `1px solid ${BORDER}`, borderRadius: 17, background: "transparent", cursor: "pointer" }} /> Custom
+        </label>
       </div>
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 }}>

@@ -10,7 +10,7 @@ import { TOOLS } from "./tools/registry.js"
 import { upcomingCelebrations } from "./tools/crew/Crew.jsx"
 import { wallpaperUrl } from "./settings.jsx"
 import { pushSupport, enablePush } from "./push.js"
-import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, glassVars, seenSince, setIconBadge } from "./home.js"
+import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, glassVars, tileText, seenSince, setIconBadge } from "./home.js"
 
 const wrap = { maxWidth: 1040, margin: "0 auto", padding: "0 clamp(14px,4vw,28px)" }
 
@@ -195,8 +195,8 @@ export function Home({ user, onLogout }) {
               <div key={t.id} className={`lift${layout.tile === "glass" ? " glasscard" : ""}`} onClick={() => go(t.id)} style={{ ...s.card, marginBottom: 0, cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", gap: 10, minHeight: 132, padding: "clamp(14px,3vw,20px)" }}>
                 <div className={`tile3d ${layout.tile && layout.tile !== "3d" ? layout.tile : ""}`} style={tileVars(t, layout)}><Icon name={t.icon} size={23} color={tileIconColor(t, layout)} /></div>
                 <div>
-                  <div style={{ fontWeight: 800, fontSize: 17, color: INK }}>{tileName(t, layout)}</div>
-                  <div style={{ fontSize: 13, color: MUTED, marginTop: 3, lineHeight: 1.4 }}>{t.desc}</div>
+                  <div style={{ fontWeight: 800, fontSize: 17, color: INK, ...tileText(layout)?.title }}>{tileName(t, layout)}</div>
+                  <div style={{ fontSize: 13, color: MUTED, marginTop: 3, lineHeight: 1.4, ...tileText(layout)?.desc }}>{t.desc}</div>
                 </div>
                 {b?.status ? <div style={{ fontSize: 12, fontWeight: 700, color: GD, display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 8, height: 8, borderRadius: 9, background: G, animation: "pulse 2s infinite" }} />{b.status}{b.since ? ` · ${duration(b.since)}` : ""}</div> : null}
                 {b?.count > 0 && <span style={{ position: "absolute", top: 16, right: 16, background: G, color: "#fff", fontWeight: 800, fontSize: 12, minWidth: 24, height: 24, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 7px" }}>{b.count}</span>}

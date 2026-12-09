@@ -47,6 +47,14 @@ export const tileIconColor = (t, layout = {}) => {
   return layout.tile === "glass" ? (/^#f{3}(f{3})?$/i.test(c) ? "#1C1B17" : "#FFFFFF") : c
 }
 // Glass transparency (My settings sliders, 0 = most solid, 100 = clear). Defaults match the original look.
+// Home tile text color (My settings). "" = the theme's normal ink. Light colors get a soft shadow so they read on wallpapers.
+export const TEXT_COLORS = ["", "#FFFFFF", "#1C1B17", "#6CC36C", "#2E7D32", "#5AA9FF", "#F5C542", "#FF9F43", "#FF7AB6"]
+const isLight = (hex) => { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ""); if (!m) return false; const n = parseInt(m[1], 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) > 160 }
+export const tileText = (layout = {}) => {
+  const c = layout.text || ""
+  if (!c) return null
+  return { title: { color: c, textShadow: isLight(c) ? "0 1px 3px rgba(0,0,0,.55)" : "none" }, desc: { color: c, opacity: 0.85, textShadow: isLight(c) ? "0 1px 3px rgba(0,0,0,.55)" : "none" } }
+}
 export const GLASS_DEFAULT = { icons: 30, cards: 40 }
 export const glassVars = (layout = {}) => {
   const g = { ...GLASS_DEFAULT, ...(layout.glass || {}) }
