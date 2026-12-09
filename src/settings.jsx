@@ -6,7 +6,7 @@ import { Icon } from "./ui.jsx"
 import { compressImage } from "./photos.js"
 import { pushSupport, enablePush, disablePush, devicePushOn } from "./push.js"
 import { TOOLS } from "./tools/registry.js"
-import { arrangeTools, tileName, tileColor, tileIconColor, tileVars, glassVars, GLASS_DEFAULT, TEXT_COLORS, tileText, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
+import { arrangeTools, tileName, tileDesc, tileColor, tileIconColor, tileVars, glassVars, GLASS_DEFAULT, TEXT_COLORS, tileText, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
 
 export const NOTIFY_DEFAULTS = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true }
 const WALL_BUCKET = "wallpapers"
@@ -182,6 +182,8 @@ function HomeLayout({ user, saveMe, flash }) {
   const hidden = new Set(layout.hidden || [])
   const [open, setOpen] = useState("")
   const [names, setNames] = useState(layout.names || {})
+  const [descs, setDescs] = useState(layout.descs || {})
+  const saveDesc = (id) => save({ descs: { ...(layout.descs || {}), [id]: (descs[id] || "").slice(0, 60) } })
   useEffect(() => { Object.keys(FONTS).forEach(loadFont) }, [])   // so the font buttons show each font
   const save = (patch) => saveMe({ home_layout: { ...layout, ...patch } })
   const move = (i, d) => {
@@ -193,7 +195,7 @@ function HomeLayout({ user, saveMe, flash }) {
   const toggleHidden = (id) => { const h = new Set(hidden); h.has(id) ? h.delete(id) : h.add(id); save({ hidden: [...h] }) }
   const setColor = (id, c) => save({ colors: { ...(layout.colors || {}), [id]: c } })
   const saveName = (id) => save({ names: { ...(layout.names || {}), [id]: (names[id] || "").slice(0, 28) } })
-  const reset = async () => { if (window.confirm("Put the Home screen back to the standard layout?")) { await saveMe({ home_layout: {} }); applyFont("inter"); setNames({}); flash("Home screen reset.") } }
+  const reset = async () => { if (window.confirm("Put the Home screen back to the standard layout?")) { await saveMe({ home_layout: {} }); applyFont("inter"); setNames({}); setDescs({}); flash("Home screen reset.") } }
   const style = layout.tile || "3d"
   // Glass sliders: move freely, save when let go.
   const [glass, setGlass] = useState({ ...GLASS_DEFAULT, ...(layout.glass || {}) })
@@ -266,7 +268,7 @@ function HomeLayout({ user, saveMe, flash }) {
               <span className={`tile3d ${style !== "3d" ? style : ""}`} style={{ width: 36, height: 36, borderRadius: 10, flexShrink: 0, ...tileVars(t, layout) }}><Icon name={t.icon} size={17} color={tileIconColor(t, layout)} /></span>
               <button onClick={() => setOpen(isOpen ? "" : t.id)} style={{ flex: 1, minWidth: 0, textAlign: "left", background: "transparent", border: "none", padding: 0 }}>
                 <div style={{ fontWeight: 700, color: INK, fontSize: 14 }}>{tileName(t, layout)}</div>
-                <div style={{ fontSize: 12, color: MUTED }}>{tileName(t, layout) !== t.name ? `${t.name} · ` : ""}{isOpen ? "Close" : "Edit name and color"}</div>
+                <div style={{ fontSize: 12, color: MUTED }}>{tileName(t, layout) !== t.name ? `${t.name} · ` : ""}{isOpen ? "Close" : "Edit name, text and color"}</div>
               </button>
               <Toggle on={!off} onChange={() => toggleHidden(t.id)} />
             </div>
@@ -277,6 +279,12 @@ function HomeLayout({ user, saveMe, flash }) {
                   <input style={s.input} value={names[t.id] ?? ""} placeholder={t.name} maxLength={28} onChange={(e) => setNames({ ...names, [t.id]: e.target.value })} onBlur={() => saveName(t.id)} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} />
                   {(names[t.id] || "") && <button style={s.btnGhost} onClick={() => { setNames({ ...names, [t.id]: "" }); save({ names: { ...(layout.names || {}), [t.id]: "" } }) }}>Reset</button>}
                 </div>
+                <label style={s.label}>Text under the name</label>
+                <div style={{ display: "flex", gap: 8, marginBottom: 4 }}>
+                  <input style={s.input} value={descs[t.id] ?? ""} placeholder={t.desc} maxLength={60} onChange={(e) => setDescs({ ...descs, [t.id]: e.target.value })} onBlur={() => saveDesc(t.id)} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} />
+                  {(descs[t.id] || "") && <button style={s.btnGhost} onClick={() => { setDescs({ ...descs, [t.id]: "" }); save({ descs: { ...(layout.descs || {}), [t.id]: "" } }) }}>Reset</button>}
+                </div>
+                <div style={{ fontSize: 11.5, color: FAINT, marginBottom: 12 }}>Leave blank for the standard text. Type a single space to hide it.</div>
                 <label style={s.label}>Icon color</label>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   {TILE_COLORS.map((c) => <button key={c} title={c} onClick={() => setColor(t.id, c)} style={{ width: 30, height: 30, borderRadius: 15, background: c, border: col.toLowerCase() === c.toLowerCase() ? `3px solid ${INK}` : `1px solid ${BORDER}`, boxShadow: "inset 0 0 0 2px rgba(0,0,0,.08)" }} />)}

@@ -40,6 +40,8 @@ export function arrangeTools(tools, layout = {}, { includeHidden = false } = {})
   return [...tools].sort((a, b) => pos(a.id) - pos(b.id)).filter((t) => includeHidden || !hidden.has(t.id))
 }
 export const tileName = (t, layout = {}) => (layout.names?.[t.id] || "").trim() || t.name
+// The line under the name. A space-only entry hides it; empty means the standard description.
+export const tileDesc = (t, layout = {}) => { const v = layout.descs?.[t.id]; return v == null || v === "" ? t.desc : v.trim() }
 export const tileColor = (t, layout = {}) => layout.colors?.[t.id] || (layout.tile === "light" ? "#2E7D32" : layout.tile === "green" ? "#FFFFFF" : "#6CC36C")
 // Glass tiles: the tile's color tints the glass and the icon sits on it in white (dark on white glass).
 export const tileIconColor = (t, layout = {}) => {
