@@ -10,6 +10,7 @@ import {
 } from "../../util.js"
 import { loadGoogleMaps, DEFAULT_CENTER } from "../../maps.js"
 import Timecards from "./Timecards.jsx"
+import EmployeeAdmin, { reviewDue } from "./EmployeeAdmin.jsx"
 import { pushNotification, requestNotificationPermission, Logo, Icon, Modal, SignaturePad, Avatar } from "../../ui.jsx"
 
 const BILL_RATE = 120
@@ -981,7 +982,11 @@ async function adminUsers(body) {
 
 function Employees({ me }) {
   const [emps, setEmps] = useState([]); const [edit, setEdit] = useState(null); const [search, setSearch] = useState("")
-  const load = async () => { const { data } = await supabase.from("employees").select("*").eq("is_owner", false).order("name"); setEmps(data || []) }
+  const [priv, setPriv] = useState({})
+  const load = async () => {
+    const [{ data }, { data: pr }] = await Promise.all([supabase.from("employees").select("*").eq("is_owner", false).order("name"), supabase.from("employee_private").select("employee_id,next_review")])
+    setEmps(data || []); setPriv(Object.fromEntries((pr || []).map((x) => [x.employee_id, x])))
+  }
   useEffect(() => { load() }, [])
   const filtered = emps.filter((e) => [e.name, e.email, e.role].some((v) => (v || "").toLowerCase().includes(search.toLowerCase())))
   return (
@@ -1002,6 +1007,7 @@ function Employees({ me }) {
                 <span style={s.badge(e.active ? GD : MUTED, e.active ? GSOFT : "#eef0f2")}>{e.active ? "Active" : "Inactive"}</span>
                 {e.is_admin && <span style={s.badge("#8b5cf6")}>Admin</span>}
                 {e.gps_required === false && <span style={s.badge(WARN, "#fdf3e3")}>GPS off</span>}
+                {reviewDue(priv[e.id]) !== null && <span style={s.badge(reviewDue(priv[e.id]) < 0 ? DANGER : "#7c4dcc", reviewDue(priv[e.id]) < 0 ? "#fdecea" : "#f1eafd")}>{reviewDue(priv[e.id]) < 0 ? "Review overdue" : "Review due"}</span>}
               </div>
             </div>
           </div>
@@ -1017,6 +1023,7 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
   const [f, setF] = useState({ ...emp })
   const [err, setErr] = useState(""); const [saving, setSaving] = useState(false); const [uploading, setUploading] = useState(false)
   const [tempPw, setTempPw] = useState("")
+  const [tab, setTab] = useState("profile")
   const isNew = !emp.id
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }))
 
@@ -1040,8 +1047,8 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
       is_admin: !!f.is_admin, gps_required: f.gps_required !== false, photo_url: f.photo_url || "",
       address: f.address || "", city: f.city || "", state: f.state || "", zip: f.zip || "",
       emergency_contact: f.emergency_contact || "", emergency_phone: f.emergency_phone || "",
-      hire_date: f.hire_date || null, pay_rate: f.pay_rate ? Number(f.pay_rate) : 0,
-      license_number: f.license_number || "", notes: f.notes || "",
+      hire_date: f.hire_date || null, license_number: f.license_number || "",
+      nickname: (f.nickname || "").trim(), birthday: f.birthday || null, hometown: f.hometown || "", favorite_tool: f.favorite_tool || "", fun_fact: f.fun_fact || "", bio: f.bio || "",
     }
     if (isNew) {
       const res = await adminUsers({ action: "create", employee: fields })
@@ -1096,6 +1103,12 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
   return (
     <Modal title={isNew ? "Add Team Member" : f.name} onClose={onClose} width={720}>
       {err && <div style={s.alert("error")}>{err}</div>}
+      {!isNew && (
+        <div style={{ display: "flex", gap: 4, background: PANEL, border: `1px solid ${BORDER}`, borderRadius: 11, padding: 3, marginBottom: 16, width: "fit-content" }}>
+          {[["profile", "Profile"], ["admin", "Admin only"]].map(([k, l]) => <button key={k} onClick={() => setTab(k)} style={{ border: "none", borderRadius: 8, padding: "7px 14px", fontWeight: 700, fontSize: 13, background: tab === k ? INK_BG : "transparent", color: tab === k ? "#fff" : MUTED, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>{k === "admin" && <Icon name="lock" size={13} color={tab === k ? "#fff" : MUTED} />}{l}</button>)}
+        </div>
+      )}
+      {tab === "admin" && !isNew ? <EmployeeAdmin emp={emp} me={me} /> : <>
 
       {/* Photo + identity */}
       <div style={{ display: "flex", gap: 18, alignItems: "center", marginBottom: 20, paddingBottom: 18, borderBottom: `1px solid ${BORDER}` }}>
@@ -1120,7 +1133,7 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
           <datalist id="role-suggestions">{ROLE_SUGGESTIONS.map((r) => <option key={r} value={r} />)}</datalist>
         </div>
         {Field({ k: "hire_date", label: "Hire Date", type: "date" })}
-        {Field({ k: "pay_rate", label: "Pay Rate ($/hr)", type: "number", ph: "0.00" })}
+        {Field({ k: "birthday", label: "Birthday", type: "date" })}
         {Field({ k: "address", label: "Address", span: true, ph: "123 Main St" })}
         {Field({ k: "city", label: "City" })}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
@@ -1130,9 +1143,14 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
         {Field({ k: "emergency_contact", label: "Emergency Contact", ph: "Name" })}
         {Field({ k: "emergency_phone", label: "Emergency Phone", type: "tel" })}
         {Field({ k: "license_number", label: "License / Cert #", span: true, ph: "Electrical card, OSHA, driver's license…" })}
+        <div style={{ gridColumn: "1 / -1", fontWeight: 800, color: INK, marginTop: 6 }}>Crew profile <span style={{ fontWeight: 600, fontSize: 12.5, color: MUTED }}>(shows on the Crew page)</span></div>
+        {Field({ k: "nickname", label: "Nickname", ph: "What the crew calls them" })}
+        {Field({ k: "hometown", label: "Hometown" })}
+        {Field({ k: "favorite_tool", label: "Favorite tool" })}
+        {Field({ k: "fun_fact", label: "Fun fact" })}
         <div style={{ ...s.field, gridColumn: "1 / -1", marginBottom: 0 }}>
-          <label style={s.label}>Notes</label>
-          <textarea style={s.textarea} value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} />
+          <label style={s.label}>Bio</label>
+          <textarea style={s.textarea} value={f.bio || ""} onChange={(e) => set("bio", e.target.value)} placeholder="A few lines about them" />
         </div>
       </div>
 
@@ -1154,6 +1172,7 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
           <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 24px" }} onClick={save} disabled={saving || uploading}>{saving ? "Saving…" : "Save"}</button>
         </div>
       </div>
+      </>}
     </Modal>
   )
 }

@@ -68,12 +68,12 @@ export default function Crew({ user }) {
           </div>
         ))}
       </div>
-      {view && <ProfileCard c={view} onClose={() => setView(null)} isMe={view.id === user.id} />}
+      {view && <ProfileCard c={view} onClose={() => setView(null)} isMe={view.id === user.id} isAdmin={user.is_admin} />}
     </div>
   )
 }
 
-function ProfileCard({ c, onClose, isMe }) {
+function ProfileCard({ c, onClose, isMe, isAdmin }) {
   const rows = [["pin", "Hometown", c.hometown], ["briefcase", "Favorite tool", c.favorite_tool], ["user", "Fun fact", c.fun_fact],
     ["calendar", "Birthday", c.birthday_md && fmtMD(c.birthday_md)], ["clock", "With the crew", c.hire_date && tenure(c.hire_date)]].filter((r) => r[2])
   return (
@@ -93,6 +93,7 @@ function ProfileCard({ c, onClose, isMe }) {
       {c.phone && <a href={`tel:${c.phone}`} style={{ ...s.btnSecondary, display: "flex", justifyContent: "center", alignItems: "center", gap: 6, marginTop: 14, textDecoration: "none" }}>Call {c.name.split(" ")[0]} · {c.phone}</a>}
       {!c.bio && rows.length === 0 && <div style={{ textAlign: "center", color: FAINT, fontSize: 13, marginTop: 16 }}>{isMe ? "Your profile is empty. Add a bio and a few fun facts." : "Nothing here yet."}</div>}
       {isMe && <button style={{ ...s.btnPrimary, marginTop: 16 }} onClick={() => go("profile")}>Edit my profile</button>}
+      {isAdmin && !isMe && <button style={{ ...s.btnSecondary, marginTop: 12, width: "100%" }} onClick={() => go("timecard/employees")}>Edit profile (Employees page)</button>}
     </Modal>
   )
 }
