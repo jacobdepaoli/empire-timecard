@@ -215,7 +215,12 @@ export function Home({ user, onLogout }) {
         </div>
 
         <div style={{ textAlign: "center", fontSize: 11, color: wall ? "rgba(255,255,255,.85)" : FAINT, marginTop: 32, letterSpacing: "1.5px", textTransform: "uppercase", textShadow: wall ? "0 1px 3px rgba(0,0,0,.7)" : "none" }}>{BRAND.company} {BRAND.tagline}</div>
-        <div style={{ textAlign: "center", fontSize: 9.5, color: wall ? GLIGHT : G, marginTop: 4, letterSpacing: "1.2px", fontWeight: 700, textShadow: wall ? "0 1px 3px rgba(0,0,0,.7)" : "none" }}>Powered By DePaoli</div>
+        {/* Powered by Wireframe Works: a small black badge so the logo and green read on light, dark and wallpapers */}
+        <div style={{ textAlign: "center", fontSize: 9, letterSpacing: "1.4px", fontWeight: 700, textTransform: "uppercase", color: wall ? "rgba(255,255,255,.85)" : FAINT, marginTop: 10, textShadow: wall ? "0 1px 3px rgba(0,0,0,.7)" : "none" }}>Powered by</div>
+        <a href="https://www.wwjd.studio" target="_blank" rel="noopener" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3, width: "fit-content", margin: "5px auto 0", padding: "7px 14px 6px", background: "#000", borderRadius: 10, textDecoration: "none", boxShadow: "0 4px 14px -6px rgba(0,0,0,.5)" }}>
+          <img src="/brand/wireframe-works.png" alt="Wireframe Works" style={{ height: 20, display: "block" }} />
+          <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: ".6px", color: "#B6FC0A" }}>www.wwjd.studio</span>
+        </a>
       </div>
       </div>
     </div>
