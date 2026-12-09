@@ -1,5 +1,6 @@
 // ─── Crew: directory of profiles + "My profile" editor ──────────────────────
 import { useEffect, useState } from "react"
+import PhotoCrop from "../../PhotoCrop.jsx"
 import { supabase } from "../../supabase.js"
 import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, PANEL, SIDE, GLIGHT } from "../../theme.js"
 import { Icon, Modal, Avatar } from "../../ui.jsx"
@@ -105,11 +106,12 @@ export function MyProfile({ user, setUser }) {
   const [msg, setMsg] = useState(null); const [busy, setBusy] = useState(false); const [uploading, setUploading] = useState(false)
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }))
 
-  const uploadPhoto = async (file) => {
-    if (!file) return
+  const [crop, setCrop] = useState(null)   // object URL or current photo URL being cropped
+  const pickPhoto = (file) => { if (file) setCrop(URL.createObjectURL(file)) }
+  const uploadPhoto = async (blob) => {
+    if (!blob) return
     setUploading(true); setMsg(null)
     try {
-      const { blob } = await compressImage(file, 800, 0.85)
       const path = `${user.id}/${Date.now()}.jpg`
       const { error } = await supabase.storage.from("employee-photos").upload(path, blob, { contentType: "image/jpeg", upsert: true })
       if (error) throw error
@@ -151,8 +153,10 @@ export function MyProfile({ user, setUser }) {
           <div style={{ fontSize: 13, color: "#b8bab3", marginTop: 2 }}>{user.is_owner ? "Owner" : user.role} · {user.email}</div>
           <label style={{ ...s.btnSecondary, display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", marginTop: 10, background: "rgba(255,255,255,.08)", color: "#fff", borderColor: "rgba(255,255,255,.15)" }}>
             <Icon name="camera" size={14} color={GLIGHT} /> {uploading ? "Uploading…" : f.photo_url ? "Change photo" : "Add a photo"}
-            <input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => { uploadPhoto(e.target.files?.[0]); e.target.value = "" }} />
+            <input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => { pickPhoto(e.target.files?.[0]); e.target.value = "" }} />
           </label>
+          {f.photo_url && <button style={{ ...s.btnSecondary, marginTop: 10, marginLeft: 8, background: "rgba(255,255,255,.08)", color: "#fff", borderColor: "rgba(255,255,255,.2)" }} onClick={() => setCrop(f.photo_url)}>Crop</button>}
+          {crop && <PhotoCrop src={crop} title="Crop your photo" onCancel={() => setCrop(null)} onDone={(b) => { setCrop(null); uploadPhoto(b) }} />}
         </div>
       </div>
 

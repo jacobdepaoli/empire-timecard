@@ -10,6 +10,7 @@ import {
 } from "../../util.js"
 import { loadGoogleMaps, DEFAULT_CENTER } from "../../maps.js"
 import Timecards from "./Timecards.jsx"
+import PhotoCrop from "../../PhotoCrop.jsx"
 import EmployeeAdmin, { reviewDue } from "./EmployeeAdmin.jsx"
 import { pushNotification, requestNotificationPermission, Logo, Icon, Modal, SignaturePad, Avatar } from "../../ui.jsx"
 
@@ -1027,12 +1028,12 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
   const isNew = !emp.id
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }))
 
-  const uploadPhoto = async (file) => {
-    if (!file) return
+  const [crop, setCrop] = useState(null)   // photo being cropped (object URL or current photo URL)
+  const uploadPhoto = async (blob) => {
+    if (!blob) return
     setUploading(true); setErr("")
-    const ext = (file.name.split(".").pop() || "jpg").toLowerCase()
-    const path = `${emp.id || "new"}/${Date.now()}.${ext}`
-    const { error } = await supabase.storage.from("employee-photos").upload(path, file, { upsert: true, contentType: file.type })
+    const path = `${emp.id || "new"}/${Date.now()}.jpg`
+    const { error } = await supabase.storage.from("employee-photos").upload(path, blob, { upsert: true, contentType: "image/jpeg" })
     if (error) { setUploading(false); return setErr("Photo upload failed. Try a smaller image.") }
     const { data } = supabase.storage.from("employee-photos").getPublicUrl(path)
     set("photo_url", data.publicUrl); setUploading(false)
@@ -1116,9 +1117,10 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <label style={{ ...s.btnSecondary, display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
             <Icon name="camera" size={14} /> {uploading ? "Uploading…" : f.photo_url ? "Change Photo" : "Upload Photo"}
-            <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => uploadPhoto(e.target.files?.[0])} />
+            <input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => { const fl = e.target.files?.[0]; if (fl) setCrop(URL.createObjectURL(fl)); e.target.value = "" }} />
           </label>
-          {f.photo_url && <button style={s.btnGhost} onClick={() => set("photo_url", "")}>Remove photo</button>}
+          {f.photo_url && <div style={{ display: "flex", gap: 6 }}><button style={s.btnGhost} onClick={() => setCrop(f.photo_url)}>Crop</button><button style={s.btnGhost} onClick={() => set("photo_url", "")}>Remove photo</button></div>}
+          {crop && <PhotoCrop src={crop} title={`Crop ${f.name ? f.name.split(" ")[0] + "'s" : "the"} photo`} onCancel={() => setCrop(null)} onDone={(b) => { setCrop(null); uploadPhoto(b) }} />}
         </div>
       </div>
 
