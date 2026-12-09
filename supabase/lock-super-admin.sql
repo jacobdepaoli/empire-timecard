@@ -1,0 +1,7 @@
+-- The super admin's profile is locked: only they can change it (the service role still can).
+-- Applied 2026-12-08 as migration lock_super_admin_profile:
+--   * guard_employee_update(): raises if anyone but the super admin updates the super admin's employees row.
+--   * can_manage_private(emp): admin AND (own row OR target isn't the super admin).
+--     employee_private / employee_records policies use it, so other admins can't see or change the
+--     super admin's pay, notes or records.
+-- See the migration in Supabase for the full function bodies.

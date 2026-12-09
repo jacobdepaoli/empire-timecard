@@ -1026,6 +1026,7 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
   const [tempPw, setTempPw] = useState("")
   const [tab, setTab] = useState("profile")
   const isNew = !emp.id
+  const locked = !!emp.is_super && emp.id !== me?.id   // the super admin's profile: only they can change it
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }))
 
   const [crop, setCrop] = useState(null)   // photo being cropped (object URL or current photo URL)
@@ -1104,12 +1105,13 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
   return (
     <Modal title={isNew ? "Add Team Member" : f.name} onClose={onClose} width={720}>
       {err && <div style={s.alert("error")}>{err}</div>}
-      {!isNew && (
+      {locked && <div style={{ ...s.alert("warning"), display: "flex", gap: 8, alignItems: "center" }}><Icon name="lock" size={15} /> {f.name}'s profile is locked. Only {f.name.split(" ")[0]} can change it.</div>}
+      {!isNew && !locked && (
         <div style={{ display: "flex", gap: 4, background: PANEL, border: `1px solid ${BORDER}`, borderRadius: 11, padding: 3, marginBottom: 16, width: "fit-content" }}>
           {[["profile", "Profile"], ["admin", "Admin only"]].map(([k, l]) => <button key={k} onClick={() => setTab(k)} style={{ border: "none", borderRadius: 8, padding: "7px 14px", fontWeight: 700, fontSize: 13, background: tab === k ? INK_BG : "transparent", color: tab === k ? "#fff" : MUTED, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>{k === "admin" && <Icon name="lock" size={13} color={tab === k ? "#fff" : MUTED} />}{l}</button>)}
         </div>
       )}
-      {tab === "admin" && !isNew ? <EmployeeAdmin emp={emp} me={me} /> : <>
+      {tab === "admin" && !isNew && !locked ? <EmployeeAdmin emp={emp} me={me} /> : <fieldset disabled={locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
 
       {/* Photo + identity */}
       <div style={{ display: "flex", gap: 18, alignItems: "center", marginBottom: 20, paddingBottom: 18, borderBottom: `1px solid ${BORDER}` }}>
@@ -1171,10 +1173,11 @@ function EmployeeModal({ emp, me, onClose, onSaved }) {
         </div>
         <div style={{ display: "flex", gap: 10 }}>
           <button style={s.btnSecondary} onClick={onClose}>Cancel</button>
-          <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 24px" }} onClick={save} disabled={saving || uploading}>{saving ? "Saving…" : "Save"}</button>
+          {!locked && <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 24px" }} onClick={save} disabled={saving || uploading}>{saving ? "Saving…" : "Save"}</button>}
         </div>
       </div>
-      </>}
+      </fieldset>}
+      {locked && <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}><button style={s.btnSecondary} onClick={onClose}>Close</button></div>}
     </Modal>
   )
 }
