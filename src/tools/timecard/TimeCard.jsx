@@ -1119,8 +1119,9 @@ async function adminUsers(body) {
 function Employees({ me }) {
   const [emps, setEmps] = useState([]); const [edit, setEdit] = useState(null); const [search, setSearch] = useState("")
   const [priv, setPriv] = useState({})
+  // Owners (Jodee, Vern) show here for the super admin only, so Jacob can edit their profiles (2026-12-10).
   const load = async () => {
-    const [{ data }, { data: pr }] = await Promise.all([supabase.from("employees").select("*").eq("is_owner", false).order("name"), supabase.from("employee_private").select("employee_id,next_review")])
+    const [{ data }, { data: pr }] = await Promise.all([(me?.is_super ? supabase.from("employees").select("*") : supabase.from("employees").select("*").eq("is_owner", false)).order("name"), supabase.from("employee_private").select("employee_id,next_review")])
     setEmps(data || []); setPriv(Object.fromEntries((pr || []).map((x) => [x.employee_id, x])))
   }
   useEffect(() => { load() }, [])
@@ -1141,7 +1142,7 @@ function Employees({ me }) {
               <div style={{ fontSize: 12, color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{e.role}{e.phone ? ` · ${e.phone}` : ""}</div>
               <div style={{ display: "flex", gap: 5, marginTop: 7, flexWrap: "wrap" }}>
                 <span style={s.badge(e.active ? GD : MUTED, e.active ? GSOFT : "#eef0f2")}>{e.active ? "Active" : "Inactive"}</span>
-                {e.is_admin && <span style={s.badge("#8b5cf6")}>Admin</span>}
+                {e.is_owner ? <span style={s.badge("#0f766e", "#e6f6f3")}>Owner</span> : e.is_admin && <span style={s.badge("#8b5cf6")}>Admin</span>}
                 {e.gps_required === false && <span style={s.badge(WARN, "#fdf3e3")}>GPS off</span>}
                 {reviewDue(priv[e.id]) !== null && <span style={s.badge(reviewDue(priv[e.id]) < 0 ? DANGER : "#7c4dcc", reviewDue(priv[e.id]) < 0 ? "#fdecea" : "#f1eafd")}>{reviewDue(priv[e.id]) < 0 ? "Review overdue" : "Review due"}</span>}
               </div>
