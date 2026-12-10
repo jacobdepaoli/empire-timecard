@@ -49,6 +49,9 @@ export function ToolShell({ user, title, icon, children }) {
 
 // Candace's home screen gets a personal greeting (Jacob, 2026-11-13). Matched by her account id, so only she sees it.
 const CANDACE = "5194f67f-c4af-4df3-ab60-bbd035574e8a"
+// Wireframe Works badge is shown but not clickable for these accounts (Jacob, 2026-12-10, temporary).
+// To give them the link back, empty this list.
+const NO_WWJD_LINK = ["7a28fbde-cb92-462e-8160-3240a7e03ed8" /* Vern Brooks */, "70da1a25-2f56-43ea-bc01-b3d800012513" /* Jodee Brooks */]
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening" }
 
 export function Home({ user, onLogout }) {
@@ -217,7 +220,7 @@ export function Home({ user, onLogout }) {
         <div style={{ textAlign: "center", fontSize: 11, color: wall ? "rgba(255,255,255,.85)" : FAINT, marginTop: 32, letterSpacing: "1.5px", textTransform: "uppercase", textShadow: wall ? "0 1px 3px rgba(0,0,0,.7)" : "none" }}>{BRAND.company} {BRAND.tagline}</div>
         {/* Powered by Wireframe Works: a small black badge so the logo and green read on light, dark and wallpapers */}
         <div style={{ textAlign: "center", fontSize: 9, letterSpacing: "1.4px", fontWeight: 700, textTransform: "uppercase", color: wall ? "rgba(255,255,255,.85)" : FAINT, marginTop: 10, textShadow: wall ? "0 1px 3px rgba(0,0,0,.7)" : "none" }}>Powered by</div>
-        <a href="https://www.wwjd.studio" target="_blank" rel="noopener" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3, width: "fit-content", margin: "5px auto 0", padding: "7px 14px 6px", background: "#000", borderRadius: 10, textDecoration: "none", boxShadow: "0 4px 14px -6px rgba(0,0,0,.5)" }}>
+        <a {...(NO_WWJD_LINK.includes(user.id) ? {} : { href: "https://www.wwjd.studio", target: "_blank", rel: "noopener" })} style={{ cursor: NO_WWJD_LINK.includes(user.id) ? "default" : "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, width: "fit-content", margin: "5px auto 0", padding: "7px 14px 6px", background: "#000", borderRadius: 10, textDecoration: "none", boxShadow: "0 4px 14px -6px rgba(0,0,0,.5)" }}>
           <img src="/brand/wireframe-works.png" alt="Wireframe Works" style={{ height: 20, display: "block" }} />
           <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: ".6px", color: "#B6FC0A" }}>www.wwjd.studio</span>
         </a>
