@@ -224,3 +224,40 @@ revoke all on function public.formation_assign_event() from public, anon, authen
 drop trigger if exists formation_assign_event on public.formation_items;
 create trigger formation_assign_event after insert or update of assigned_to on public.formation_items
   for each row execute function public.formation_assign_event();
+
+-- ─── 2026-12-10: several team members and several outside contacts per item ──────
+-- assignees  uuid[] of formation-team employees (replaces assigned_to)
+-- contacts   jsonb array of {name, company, phone, email, address} (replaces handler_*)
+alter table public.formation_items
+  add column if not exists assignees uuid[] not null default '{}',
+  add column if not exists contacts jsonb not null default '[]'::jsonb,
+  add column if not exists priority boolean not null default false;   -- flagged items sort first, red flag
+
+-- Backfill from the single-value columns (before the new trigger exists, so no alerts go out).
+update public.formation_items set assignees = array[assigned_to] where assigned_to is not null and assignees = '{}';
+update public.formation_items set contacts = jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
+    'name', handler_name, 'company', handler_company, 'phone', handler_phone, 'email', handler_email, 'address', handler_address)))
+  where contacts = '[]'::jsonb and coalesce(handler_name, handler_company, handler_phone, handler_email, handler_address) is not null;
+
+create or replace function public.formation_assign_event() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare added uuid[]; a uuid;
+begin
+  added := array(select x from unnest(coalesce(new.assignees, '{}')) x
+                 where tg_op = 'INSERT' or not (x = any (coalesce(old.assignees, '{}'))));
+  foreach a in array added loop
+    if not public.formation_team_member(a) then
+      raise exception 'Can only assign to people on the formation team' using errcode = '42501';
+    end if;
+    if a is distinct from auth.uid() then
+      -- Only what the alert needs (never notes, logins, or passwords).
+      perform public.send_push_event(jsonb_build_object('event', 'formation_assigned', 'row', jsonb_build_object(
+        'id', new.id, 'title', new.title, 'assigned_to', a, 'by', new.updated_by_name)));
+    end if;
+  end loop;
+  return new;
+end $$;
+drop trigger if exists formation_assign_event on public.formation_items;
+create trigger formation_assign_event after insert or update of assignees on public.formation_items
+  for each row execute function public.formation_assign_event();
+-- assigned_to and handler_* are no longer used by the app (kept until the old screen is gone).

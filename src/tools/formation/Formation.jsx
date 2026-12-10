@@ -6,7 +6,7 @@
 // named YYYY_MM_DD_<name>, visible only to this same group.
 import { useEffect, useMemo, useState } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, INK_BG, TEXT, MUTED, FAINT, BORDER, SURFACE, PANEL, DANGER, WARN, WSOFT } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, INK_BG, TEXT, MUTED, FAINT, BORDER, SURFACE, PANEL, DANGER, DSOFT, WARN, WSOFT } from "../../theme.js"
 import { Icon, Modal } from "../../ui.jsx"
 
 const STATUS = {
@@ -64,6 +64,13 @@ export default function Formation({ user }) {
   }, [])
 
   const docsFor = (id) => docs.filter((d) => d.formation_item_id === id)
+  const togglePriority = async (it) => {
+    const priority = !it.priority
+    setItems((l) => l.map((x) => (x.id === it.id ? { ...x, priority } : x)))
+    const { error } = await supabase.from("formation_items").update({ priority }).eq("id", it.id)
+    if (error) setErr("Couldn't update that item.")
+    load()
+  }
   const setStatus = async (it, status) => {
     setItems((l) => l.map((x) => (x.id === it.id ? { ...x, status } : x)))
     const { error } = await supabase.from("formation_items").update({ status }).eq("id", it.id)
@@ -76,11 +83,12 @@ export default function Formation({ user }) {
   const all = items || []
   const counts = { todo: 0, waiting: 0, done: 0 }; all.forEach((x) => { counts[x.status]++ })
   const pct = all.length ? Math.round((counts.done / all.length) * 100) : 0
-  const TABS = { mine: (x) => x.assigned_to === user.id && x.status !== "done", open: (x) => x.status !== "done", todo: (x) => x.status === "todo", waiting: (x) => x.status === "waiting", done: (x) => x.status === "done", all: () => true }
+  const TABS = { priority: (x) => x.priority && x.status !== "done", mine: (x) => (x.assignees || []).includes(user.id) && x.status !== "done", open: (x) => x.status !== "done", todo: (x) => x.status === "todo", waiting: (x) => x.status === "waiting", done: (x) => x.status === "done", all: () => true }
   const term = q.trim().toLowerCase()
-  const shown = all.filter(TABS[tab]).filter((x) => !term || [x.title, x.category, x.waiting_on, x.notes, x.handler_name, x.handler_company, x.website, x.username].some((v) => (v || "").toLowerCase().includes(term)))
+  const shown = all.filter(TABS[tab]).filter((x) => !term || [x.title, x.category, x.waiting_on, x.notes, x.website, x.username, ...(x.contacts || []).flatMap((c) => [c.name, c.company, c.email])].some((v) => (v || "").toLowerCase().includes(term)))
   const groups = useMemo(() => {
     const m = {}; shown.forEach((x) => (m[x.category || "Other"] ||= []).push(x))
+    Object.values(m).forEach((l) => l.sort((a, b) => (b.priority === true) - (a.priority === true)))   // priority first, otherwise keep order
     const order = (c) => { const i = CATEGORIES.indexOf(c); return i < 0 ? 99 : i }
     return Object.entries(m).sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b))
   }, [shown])
@@ -107,7 +115,7 @@ export default function Formation({ user }) {
       </div>
 
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0 10px" }}>
-        {[["open", "Open"], ["mine", "Assigned to me"], ["todo", "To do"], ["waiting", "Waiting"], ["done", "Done"], ["all", "All"]].map(([k, l]) => (
+        {[["open", "Open"], ["priority", "Priority"], ["mine", "Assigned to me"], ["todo", "To do"], ["waiting", "Waiting"], ["done", "Done"], ["all", "All"]].map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} style={{ ...s.btnSecondary, padding: "7px 13px", fontSize: 13, background: tab === k ? INK_BG : SURFACE, color: tab === k ? "#fff" : TEXT, borderColor: tab === k ? INK_BG : BORDER }}>
             {l} <span style={{ opacity: .6 }}>{all.filter(TABS[k]).length}</span>
           </button>
@@ -128,7 +136,7 @@ export default function Formation({ user }) {
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
             <span style={{ fontWeight: 800, color: INK, fontSize: 15 }}>{cat}</span><span style={{ fontSize: 12, color: FAINT }}>{list.filter((x) => x.status === "done").length}/{list.length}</span>
           </div>
-          {list.map((it) => <Row key={it.id} it={it} me={user.id} assignee={team.find((p) => p.id === it.assigned_to)} docs={docsFor(it.id)} onToggle={() => setStatus(it, it.status === "done" ? "todo" : "done")} onOpen={() => setEdit(it)} onUpload={() => setUpload({ item: it })} />)}
+          {list.map((it) => <Row key={it.id} it={it} me={user.id} assignees={(it.assignees || []).map((id) => team.find((p) => p.id === id)).filter(Boolean)} docs={docsFor(it.id)} onToggle={() => setStatus(it, it.status === "done" ? "todo" : "done")} onOpen={() => setEdit(it)} onUpload={() => setUpload({ item: it })} onPriority={() => togglePriority(it)} />)}
         </div>
       ))}
 
@@ -138,10 +146,10 @@ export default function Formation({ user }) {
   )
 }
 
-function Row({ it, me, assignee, docs, onToggle, onOpen, onUpload }) {
+function Row({ it, me, assignees, docs, onToggle, onOpen, onUpload, onPriority }) {
   const done = it.status === "done", st = STATUS[it.status], due = !done && dueLabel(it.due_date)
   return (
-    <div className="lift" style={{ ...s.card, display: "flex", gap: 14, alignItems: "flex-start", padding: "14px 16px", marginBottom: 8, cursor: "pointer", opacity: done ? 0.8 : 1 }} onClick={onOpen}>
+    <div className="lift" style={{ ...s.card, display: "flex", gap: 14, alignItems: "flex-start", padding: "14px 16px", marginBottom: 8, cursor: "pointer", opacity: done ? 0.8 : 1, ...(it.priority && !done ? { borderLeft: `4px solid ${DANGER}` } : {}) }} onClick={onOpen}>
       <button title={done ? "Mark not done" : "Check off as done"} onClick={(e) => { e.stopPropagation(); onToggle() }}
         style={{ flexShrink: 0, width: 30, height: 30, marginTop: 1, borderRadius: 9, border: `2px solid ${done ? G : BORDER}`, background: done ? G : SURFACE, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>
         {done && <Icon name="check" size={18} color="#fff" />}
@@ -149,6 +157,7 @@ function Row({ it, me, assignee, docs, onToggle, onOpen, onUpload }) {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontWeight: 800, color: INK, fontSize: 15.5, textDecoration: done ? "line-through" : "none", textDecorationColor: FAINT }}>{it.title}</span>
+          {it.priority && !done && <span style={{ ...s.badge(DANGER), display: "inline-flex", alignItems: "center", gap: 4 }}><Icon name="flag" size={11} color={DANGER} />Priority</span>}
           <span style={s.badge(st.color)}>{st.label}</span>
           {due && <span style={s.badge(due.late ? DANGER : MUTED)}>{due.text}</span>}
         </div>
@@ -156,10 +165,14 @@ function Row({ it, me, assignee, docs, onToggle, onOpen, onUpload }) {
         {done && it.completed_by_name && <div style={{ fontSize: 12.5, color: MUTED, marginTop: 4 }}>Checked off by {it.completed_by_name.split(" ")[0]} · {short(it.completed_at)}</div>}
         {it.notes && <div style={{ fontSize: 13, color: TEXT, marginTop: 4, overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", whiteSpace: "pre-wrap" }}>{it.notes}</div>}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8, alignItems: "center" }} onClick={(e) => e.stopPropagation()}>
-          {assignee && <span style={{ ...chipStyle, background: GSOFT, borderColor: G, color: GD }}><Icon name="user" size={13} color={GD} />{it.assigned_to === me ? "You" : assignee.name.split(" ")[0]}</span>}
-          {it.handler_name && <Chip icon="contact">{it.handler_name}{it.handler_company ? `, ${it.handler_company}` : ""}</Chip>}
-          {it.handler_phone && <a href={`tel:${it.handler_phone}`} style={{ textDecoration: "none" }}><Chip icon="phone">{it.handler_phone}</Chip></a>}
-          {it.handler_email && <a href={`mailto:${it.handler_email}`} style={{ textDecoration: "none" }}><Chip icon="mail">{it.handler_email}</Chip></a>}
+          {assignees.length > 0 && <span title="Assigned to" style={{ ...chipStyle, background: GSOFT, borderColor: G, color: GD }}><Icon name="users" size={13} color={GD} />{assignees.map((p) => (p.id === me ? "You" : p.name.split(" ")[0])).join(", ")}</span>}
+          {(it.contacts || []).map((c, i) => (
+            <span key={i} style={{ display: "contents" }}>
+              {(c.name || c.company) && <Chip icon="contact">{[c.name, c.company].filter(Boolean).join(", ")}</Chip>}
+              {c.phone && <a href={`tel:${c.phone}`} style={{ textDecoration: "none" }}><Chip icon="phone">{c.phone}</Chip></a>}
+              {c.email && <a href={`mailto:${c.email}`} style={{ textDecoration: "none" }}><Chip icon="mail">{c.email}</Chip></a>}
+            </span>
+          ))}
           {it.website && <a href={href(it.website)} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "none" }}><Chip icon="external">{host(it.website)}</Chip></a>}
           {it.username && <CopyChip label="Username" value={it.username} />}
           {it.has_password && <PasswordChip id={it.id} />}
@@ -167,7 +180,13 @@ function Row({ it, me, assignee, docs, onToggle, onOpen, onUpload }) {
           {done && !docs.length && <button style={{ ...s.btnGhost, padding: "4px 8px", fontSize: 12.5, color: GD, display: "flex", alignItems: "center", gap: 5 }} onClick={onUpload}><Icon name="upload" size={13} /> Upload license / confirmation</button>}
         </div>
       </div>
-      <Icon name="chevron" size={16} color={FAINT} />
+      <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+        <button title={it.priority ? "Remove priority" : "Mark as priority"} onClick={(e) => { e.stopPropagation(); onPriority() }}
+          style={{ border: `1.5px solid ${it.priority ? DANGER : "transparent"}`, background: it.priority ? DSOFT : "transparent", borderRadius: 9, padding: 6, display: "flex", cursor: "pointer" }}>
+          <Icon name="flag" size={17} color={it.priority ? DANGER : FAINT} />
+        </button>
+        <Icon name="chevron" size={16} color={FAINT} />
+      </div>
     </div>
   )
 }
@@ -216,9 +235,13 @@ function ItemModal({ it, user, team, categories, docs, onClose, onSaved, onUploa
   const isNew = !it.id
   const [f, setF] = useState({
     title: it.title || "", category: it.category || CATEGORIES[0], status: it.status || "todo", waiting_on: it.waiting_on || "", due_date: it.due_date || "", notes: it.notes || "",
-    website: it.website || "", username: it.username || "", assigned_to: it.assigned_to || "",
-    handler_name: it.handler_name || "", handler_company: it.handler_company || "", handler_phone: it.handler_phone || "", handler_email: it.handler_email || "", handler_address: it.handler_address || "",
+    website: it.website || "", username: it.username || "", priority: !!it.priority,
   })
+  const [assignees, setAssignees] = useState(it.assignees || [])
+  const blankContact = { name: "", company: "", phone: "", email: "", address: "" }
+  const [contacts, setContacts] = useState((it.contacts || []).map((c) => ({ ...blankContact, ...c })))
+  const toggleAssignee = (id) => setAssignees((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id]))
+  const setContact = (i, k, v) => setContacts((l) => l.map((c, j) => (j === i ? { ...c, [k]: v } : c)))
   const [pw, setPw] = useState(""); const [pwMode, setPwMode] = useState(it.has_password ? "keep" : "set"); const [showPw, setShowPw] = useState(false)
   const [busy, setBusy] = useState(false); const [err, setErr] = useState("")
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }))
@@ -233,11 +256,13 @@ function ItemModal({ it, user, team, categories, docs, onClose, onSaved, onUploa
   const save = async () => {
     setErr("")
     if (!f.title.trim()) return setErr("Give the item a name, e.g. Carson City Business License.")
-    if (f.handler_email.trim() && !/^\S+@\S+\.\S+$/.test(f.handler_email.trim())) return setErr("That email doesn't look right.")
+    const cleanContacts = contacts.map((c) => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, (v || "").trim()]).filter(([, v]) => v))).filter((c) => Object.keys(c).length)
+    if (cleanContacts.some((c) => c.email && !/^\S+@\S+\.\S+$/.test(c.email))) return setErr("One of the contact emails doesn't look right.")
     setBusy(true)
     const row = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, typeof v === "string" ? (v.trim() || null) : v]))
     row.title = f.title.trim(); row.category = f.category.trim() || "Other"
     if (row.status !== "waiting") row.waiting_on = null
+    row.assignees = assignees.filter((id) => team.some((p) => p.id === id)); row.contacts = cleanContacts
     let id = it.id
     if (isNew) {
       const { data, error } = await supabase.from("formation_items").insert(row).select("id").single()
@@ -272,6 +297,9 @@ function ItemModal({ it, user, team, categories, docs, onClose, onSaved, onUploa
           {Object.entries(STATUS).map(([k, v]) => <button key={k} onClick={() => set("status", k)} style={{ ...s.btnSecondary, flex: 1, padding: "9px 10px", background: f.status === k ? (k === "waiting" ? WSOFT : k === "done" ? GSOFT : PANEL) : SURFACE, color: f.status === k ? v.color : TEXT, borderColor: f.status === k ? v.color : BORDER, fontWeight: f.status === k ? 800 : 600 }}>{k === "done" && "✓ "}{v.label}</button>)}
         </div>
       </div>
+      <button onClick={() => set("priority", !f.priority)} style={{ ...s.btnSecondary, display: "flex", alignItems: "center", gap: 7, marginBottom: 15, background: f.priority ? DSOFT : SURFACE, color: f.priority ? DANGER : TEXT, borderColor: f.priority ? DANGER : BORDER, fontWeight: f.priority ? 800 : 600 }}>
+        <Icon name="flag" size={15} color={f.priority ? DANGER : MUTED} />{f.priority ? "Priority" : "Mark as priority"}
+      </button>
       {f.status === "waiting" && <div style={s.field}><label style={s.label}>Waiting on</label><input style={s.input} value={f.waiting_on} onChange={(e) => set("waiting_on", e.target.value)} placeholder="e.g. Contractor number from NSCB" /></div>}
       <div style={two}>
         <div style={s.field}><label style={s.label}>Group</label><input style={s.input} list="formation-cats" value={f.category} onChange={(e) => set("category", e.target.value)} /><datalist id="formation-cats">{categories.map((c) => <option key={c} value={c} />)}</datalist></div>
@@ -279,21 +307,30 @@ function ItemModal({ it, user, team, categories, docs, onClose, onSaved, onUploa
       </div>
       <div style={s.field}><label style={s.label}>Notes</label><textarea style={s.textarea} value={f.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Account numbers, what's been submitted, next step…" /></div>
 
-      <div style={s.field}><label style={s.label}>Assigned to (team)</label>
+      <div style={s.field}><label style={s.label}>Assigned to (pick one or more)</label>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {[{ id: "", name: "No one" }, ...team].map((p) => <button key={p.id || "none"} onClick={() => set("assigned_to", p.id)} style={{ ...s.btnSecondary, padding: "6px 12px", fontSize: 13, background: f.assigned_to === p.id ? GSOFT : SURFACE, color: f.assigned_to === p.id ? GD : TEXT, borderColor: f.assigned_to === p.id ? G : BORDER }}>{p.id === user.id ? "Me" : p.name.split(" ")[0]}</button>)}
+          {team.map((p) => { const on = assignees.includes(p.id); return (
+            <button key={p.id} onClick={() => toggleAssignee(p.id)} style={{ ...s.btnSecondary, padding: "6px 12px", fontSize: 13, display: "flex", alignItems: "center", gap: 5, background: on ? GSOFT : SURFACE, color: on ? GD : TEXT, borderColor: on ? G : BORDER }}>
+              {on && <Icon name="check" size={13} color={GD} />}{p.id === user.id ? "Me" : p.name.split(" ")[0]}
+            </button>) })}
         </div>
-        {f.assigned_to && f.assigned_to !== it.assigned_to && f.assigned_to !== user.id && <div style={{ fontSize: 12, color: MUTED, marginTop: 6 }}>They'll get a notification.</div>}
+        {assignees.some((id) => id !== user.id && !(it.assignees || []).includes(id)) && <div style={{ fontSize: 12, color: MUTED, marginTop: 6 }}>Anyone you add gets a notification.</div>}
       </div>
 
-      <Section title="Outside contact (who's handling it)">
-        <div style={two}>
-          <div style={s.field}><label style={s.label}>Name</label><input style={s.input} value={f.handler_name} onChange={(e) => set("handler_name", e.target.value)} placeholder="e.g. our accountant" /></div>
-          <div style={s.field}><label style={s.label}>Company / role</label><input style={s.input} value={f.handler_company} onChange={(e) => set("handler_company", e.target.value)} placeholder="e.g. CPA firm" /></div>
-          <div style={s.field}><label style={s.label}>Phone</label><input style={s.input} type="tel" inputMode="tel" value={f.handler_phone} onChange={(e) => set("handler_phone", e.target.value)} /></div>
-          <div style={s.field}><label style={s.label}>Email</label><input style={s.input} type="email" inputMode="email" value={f.handler_email} onChange={(e) => set("handler_email", e.target.value)} /></div>
-        </div>
-        <div style={s.field}><label style={s.label}>Address</label><input style={s.input} value={f.handler_address} onChange={(e) => set("handler_address", e.target.value)} placeholder="Street, city, state ZIP" /></div>
+      <Section title="Outside contacts (who's handling it)">
+        {contacts.map((c, i) => (
+          <div key={i} style={{ border: `1px solid ${BORDER}`, borderRadius: 12, padding: "12px 12px 0", marginBottom: 10, position: "relative" }}>
+            <button title="Remove contact" onClick={() => setContacts((l) => l.filter((_, j) => j !== i))} style={{ position: "absolute", right: 6, top: 6, border: "none", background: "transparent", padding: 4, display: "flex" }}><Icon name="x" size={15} color={MUTED} /></button>
+            <div style={two}>
+              <div style={s.field}><label style={s.label}>Name</label><input style={s.input} value={c.name} onChange={(e) => setContact(i, "name", e.target.value)} placeholder="e.g. our accountant" /></div>
+              <div style={s.field}><label style={s.label}>Company / role</label><input style={s.input} value={c.company} onChange={(e) => setContact(i, "company", e.target.value)} placeholder="e.g. CPA firm" /></div>
+              <div style={s.field}><label style={s.label}>Phone</label><input style={s.input} type="tel" inputMode="tel" value={c.phone} onChange={(e) => setContact(i, "phone", e.target.value)} /></div>
+              <div style={s.field}><label style={s.label}>Email</label><input style={s.input} type="email" inputMode="email" value={c.email} onChange={(e) => setContact(i, "email", e.target.value)} /></div>
+            </div>
+            <div style={s.field}><label style={s.label}>Address</label><input style={s.input} value={c.address} onChange={(e) => setContact(i, "address", e.target.value)} placeholder="Street, city, state ZIP" /></div>
+          </div>
+        ))}
+        <button style={{ ...s.btnSecondary, display: "flex", alignItems: "center", gap: 6, marginBottom: 12 }} onClick={() => setContacts((l) => [...l, { ...blankContact }])}><Icon name="plus" size={14} /> {contacts.length ? "Add another contact" : "Add a contact"}</button>
       </Section>
 
       <Section title="Website & login">
