@@ -10,6 +10,7 @@ import { supabase } from "../../supabase.js"
 import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, PANEL, DANGER, WARN, SURFACE, INK_BG } from "../../theme.js"
 import { fmtTime, durationHours } from "../../util.js"
 import { Icon, Modal, SignaturePad, Avatar } from "../../ui.jsx"
+import { SourceTag } from "./entrySource.jsx"
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
 const addD = (day, n) => { const d = new Date(day + "T12:00:00"); d.setDate(d.getDate() + n); return iso(d) }
@@ -87,7 +88,7 @@ function Mine({ user, set }) {
   const load = async () => {
     const from = list[list.length - 1].start
     const [{ data: l }, { data: c }] = await Promise.all([
-      supabase.from("time_logs").select("id,job_name,clock_in,clock_out").eq("employee_id", user.id).gte("clock_in", addD(from, -1) + "T00:00:00").order("clock_in"),
+      supabase.from("time_logs").select("id,job_name,clock_in,clock_out,entry_source,added_by_name,edited_by_name").eq("employee_id", user.id).gte("clock_in", addD(from, -1) + "T00:00:00").order("clock_in"),
       supabase.from("timecards").select("*").eq("employee_id", user.id).gte("week_start", from),
     ])
     setLogs(l || []); setCards(c || [])
@@ -134,7 +135,7 @@ function Entries({ entries }) {
     <div style={{ border: `1px solid ${BORDER}`, borderRadius: 10, overflow: "auto", maxHeight: 320, marginBottom: 14 }}>
       <table style={s.table}><thead><tr><th style={s.th}>Day</th><th style={s.th}>Job</th><th style={s.th}>In</th><th style={s.th}>Out</th><th style={{ ...s.th, textAlign: "right" }}>Hrs</th></tr></thead>
         <tbody>{entries.map((e, i) => { const a = e.clock_in || e.in, b = e.clock_out || e.out; return (
-          <tr key={e.id || i}><td style={{ ...s.td, whiteSpace: "nowrap" }}>{wk(dayOf(a))}</td><td style={s.td}>{e.job_name || e.job}</td><td style={{ ...s.td, fontSize: 12 }}>{fmtTime(a)}</td><td style={{ ...s.td, fontSize: 12 }}>{fmtTime(b)}</td><td style={{ ...s.td, textAlign: "right" }}>{Number(e.hrs ?? durationHours(a, b)).toFixed(2)}</td></tr>) })}</tbody>
+          <tr key={e.id || i}><td style={{ ...s.td, whiteSpace: "nowrap" }}>{wk(dayOf(a))}</td><td style={s.td}>{e.job_name || e.job}{(e.src || e.entry_source) && (e.src || e.entry_source) !== "clock" || e.edited || e.edited_by_name ? <div style={{ marginTop: 3 }}><SourceTag src={e.src || e.entry_source} by={e.by || e.added_by_name} edited={e.edited || e.edited_by_name} />{(e.by || e.added_by_name) && <span style={{ fontSize: 11, color: MUTED, marginLeft: 5 }}>by {e.by || e.added_by_name}</span>}</div> : null}</td><td style={{ ...s.td, fontSize: 12 }}>{fmtTime(a)}</td><td style={{ ...s.td, fontSize: 12 }}>{fmtTime(b)}</td><td style={{ ...s.td, textAlign: "right" }}>{Number(e.hrs ?? durationHours(a, b)).toFixed(2)}</td></tr>) })}</tbody>
       </table>
       {!entries.length && <div style={{ padding: 16, color: MUTED, fontSize: 13 }}>No shifts.</div>}
     </div>

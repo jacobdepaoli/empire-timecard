@@ -10,6 +10,7 @@ import {
 } from "../../util.js"
 import { loadGoogleMaps, DEFAULT_CENTER } from "../../maps.js"
 import Timecards from "./Timecards.jsx"
+import { SourceTag, entrySourceLabel } from "./entrySource.jsx"
 import PhotoCrop from "../../PhotoCrop.jsx"
 import EmployeeAdmin, { reviewDue } from "./EmployeeAdmin.jsx"
 import { pushNotification, requestNotificationPermission, Logo, Icon, Modal, SignaturePad, Avatar } from "../../ui.jsx"
@@ -787,40 +788,75 @@ function CustomerModal({ cust, user, onClose, onSaved }) {
 }
 
 // ─── Time Logs ────────────────────────────────────────────────────────────────
+const addDay = (d, n) => { const x = new Date(`${d}T12:00:00`); x.setDate(x.getDate() + n); return toLocalDate(x.toISOString()) }
+const localToday = () => toLocalDate(new Date().toISOString())
+// Clock-out for a shift that starts and ends on `date`; an end at/before the start means it ran past midnight.
+const shiftOut = (date, start, end) => combineLocal(end <= start ? addDay(date, 1) : date, end)
+const hhmm = (t) => (t || "").slice(0, 5)
+const fmtClock = (t) => { if (!t) return ""; const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")}${h < 12 ? "a" : "p"}` }
+
 function TimeLogs({ user }) {
   const [logs, setLogs] = useState([]); const [filter, setFilter] = useState("week"); const [edit, setEdit] = useState(null); const [add, setAdd] = useState(false)
-  const [emps, setEmps] = useState([]); const [jobs, setJobs] = useState([])
+  const [who, setWho] = useState(""); const [src, setSrc] = useState("")
+  const [people, setPeople] = useState([]); const [jobs, setJobs] = useState([])
   const load = async () => {
     let q = supabase.from("time_logs").select("*").order("clock_in", { ascending: false })
     if (!user.is_admin) q = q.eq("employee_id", user.id)
+    else if (who) q = q.eq("employee_id", who)
+    if (src === "clock") q = q.eq("entry_source", "clock")
+    if (src === "added") q = q.neq("entry_source", "clock")
     const cut = { today: 1, week: 7, month: 30 }
     if (filter !== "all") { const d = new Date(); d.setDate(d.getDate() - cut[filter]); q = q.gte("clock_in", d.toISOString()) }
     const { data } = await q; setLogs(data || [])
   }
-  useEffect(() => { load() }, [filter])
-  useEffect(() => { if (user.is_admin) { supabase.from("employees").select("*").eq("active", true).eq("is_owner", false).order("name").then(({ data }) => setEmps(data || [])); supabase.from("jobs").select("*").order("name").then(({ data }) => setJobs(data || [])) } }, [])
+  useEffect(() => { load() }, [filter, who, src])
+  // Database rules leave out people this admin isn't allowed to see (hidden employees), so they never show in the picker.
+  useEffect(() => { if (user.is_admin) { supabase.from("employees").select("*").eq("is_owner", false).order("name").then(({ data }) => setPeople(data || [])); supabase.from("jobs").select("*").order("name").then(({ data }) => setJobs(data || [])) } }, [])
+  const emps = people.filter((e) => e.active)
   const complete = logs.filter((l) => l.clock_out)
   const totalHrs = complete.reduce((a, l) => a + durationHours(l.clock_in, l.clock_out), 0)
   const saveEdit = async (l) => { await supabase.from("time_logs").update({ clock_in: l.clock_in, clock_out: l.clock_out, notes: l.notes }).eq("id", l.id); await load(); setEdit(null) }
   const del = async (id) => { if (!confirm("Delete this entry?")) return; await supabase.from("time_logs").delete().eq("id", id); await load() }
+  const whoName = people.find((p) => p.id === who)?.name
+  const chip = (on) => (on ? { ...s.btnSecondary, background: GSOFT, color: GD, borderColor: "#cde6cd", textTransform: "capitalize" } : { ...s.btnSecondary, textTransform: "capitalize" })
   return (
     <div>
       <div style={s.pageHeader}>
-        <div><div style={s.pageTitle}>{user.is_admin ? "All Time Logs" : "My Time Logs"}</div><div style={s.pageSub}>{logs.length} entries · {totalHrs.toFixed(1)} hrs</div></div>
+        <div><div style={s.pageTitle}>{!user.is_admin ? "My Time Logs" : whoName ? `${whoName}'s Time Logs` : "All Time Logs"}</div><div style={s.pageSub}>{logs.length} entries · {totalHrs.toFixed(1)} hrs</div></div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          {["today", "week", "month", "all"].map((fl) => <button key={fl} style={fl === filter ? { ...s.btnSecondary, background: GSOFT, color: GD, borderColor: "#cde6cd", textTransform: "capitalize" } : { ...s.btnSecondary, textTransform: "capitalize" }} onClick={() => setFilter(fl)}>{fl}</button>)}
-          {user.is_admin && <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 16px", display: "flex", alignItems: "center", gap: 6 }} onClick={() => setAdd(true)}><Icon name="plus" size={14} color="#fff" /> Add Entry</button>}
+          {["today", "week", "month", "all"].map((fl) => <button key={fl} style={chip(fl === filter)} onClick={() => setFilter(fl)}>{fl}</button>)}
+          {user.is_admin && <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 16px", display: "flex", alignItems: "center", gap: 6 }} onClick={() => setAdd(true)}><Icon name="plus" size={14} color="#fff" /> Add Shift</button>}
         </div>
       </div>
+      {user.is_admin && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 16 }}>
+          <select aria-label="Filter by person" style={{ ...s.input, width: "auto", minWidth: 200 }} value={who} onChange={(e) => setWho(e.target.value)}>
+            <option value="">Everyone</option>
+            {people.map((p) => <option key={p.id} value={p.id}>{p.name}{p.active ? "" : " (inactive)"}</option>)}
+          </select>
+          <select aria-label="Filter by entry type" style={{ ...s.input, width: "auto" }} value={src} onChange={(e) => setSrc(e.target.value)}>
+            <option value="">All entries</option>
+            <option value="clock">Clocked in themselves</option>
+            <option value="added">Added by an admin</option>
+          </select>
+          {(who || src) && <button style={s.btnSecondary} onClick={() => { setWho(""); setSrc("") }}>Clear</button>}
+        </div>
+      )}
       <div style={{ ...s.grid4, marginBottom: 22 }}>
         {[{ l: "Total Hours", v: totalHrs.toFixed(1) }, { l: "Entries", v: logs.length }, { l: "Active Now", v: logs.filter((x) => !x.clock_out).length }, { l: "Jobs", v: new Set(logs.map((x) => x.job_id)).size }].map((st) => <div key={st.l} style={s.statCard}><div style={s.statVal}>{st.v}</div><div style={s.statLabel}>{st.l}</div></div>)}
       </div>
       <div style={{ display: "grid", gap: 10 }}>
         {logs.map((l) => (
-          <div key={l.id} style={{ ...s.card, marginBottom: 0, padding: "14px 16px", borderLeft: `3px solid ${l.clock_out ? BORDER : G}`, display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+          <div key={l.id} style={{ ...s.card, marginBottom: 0, padding: "14px 16px", borderLeft: `3px solid ${l.clock_out ? (l.entry_source && l.entry_source !== "clock" ? WARN : BORDER) : G}`, display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
             <div style={{ flex: "1 1 180px", minWidth: 0 }}>
               <div style={{ fontWeight: 700, color: INK, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{l.job_name}</div>
               <div style={{ fontSize: 12, color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.is_admin ? `${l.employee_name} · ` : ""}{l.customer_name ? `${l.customer_name} · ` : ""}{fmtDate(l.clock_in)}</div>
+              {(entrySourceLabel(l.entry_source) || l.edited_by_name) && (
+                <div style={{ fontSize: 11.5, color: MUTED, marginTop: 4, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <SourceTag src={l.entry_source} edited={l.edited_by_name} by={l.added_by_name} />
+                  <span>{[l.added_by_name && `by ${l.added_by_name}${l.added_at ? ` ${fmtDateTime(l.added_at)}` : ""}`, l.edited_by_name && `edited by ${l.edited_by_name}${l.edited_at ? ` ${fmtDateTime(l.edited_at)}` : ""}`].filter(Boolean).join(" · ")}</span>
+                </div>
+              )}
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 13 }}>
               <div style={{ textAlign: "center" }}><div style={{ color: INK }}>{fmtTime(l.clock_in)}</div><div style={{ fontSize: 9, color: FAINT, fontFamily: "'DM Sans',sans-serif", letterSpacing: ".5px" }}>IN</div></div>
@@ -834,7 +870,7 @@ function TimeLogs({ user }) {
             </div>
           </div>
         ))}
-        {logs.length === 0 && <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40, marginBottom: 0 }}>No time logs for this period.</div>}
+        {logs.length === 0 && <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40, marginBottom: 0 }}>No time logs for this period{whoName ? ` for ${whoName}` : ""}.</div>}
       </div>
       {edit && (
         <Modal title="Edit Time Entry" onClose={() => setEdit(null)}>
@@ -855,45 +891,144 @@ function TimeLogs({ user }) {
           <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button style={s.btnSecondary} onClick={() => setEdit(null)}>Cancel</button><button style={{ ...s.btnPrimary, width: "auto", padding: "10px 22px" }} onClick={() => saveEdit(edit)}>Save</button></div>
         </Modal>
       )}
-      {add && <AddEntryModal emps={emps} jobs={jobs} onClose={() => setAdd(false)} onSaved={() => { setAdd(false); load() }} />}
+      {add && <AddShiftModal emps={emps} jobs={jobs} preset={emps.some((e) => e.id === who) ? who : ""} onClose={() => setAdd(false)} onSaved={load} />}
     </div>
   )
 }
 
-function AddEntryModal({ emps, jobs, onClose, onSaved }) {
-  const [f, setF] = useState({ employee_id: "", job_id: "", clock_in: "", clock_out: "", notes: "" })
-  const [err, setErr] = useState("")
-  const save = async () => {
-    const emp = emps.find((e) => e.id === f.employee_id); const job = jobs.find((j) => j.id === f.job_id)
-    if (!emp || !job || !f.clock_in) return setErr("Employee, job, and clock-in time are required.")
-    await supabase.from("time_logs").insert({
-      employee_id: emp.id, employee_name: emp.name, job_id: job.id, job_name: job.name,
-      clock_in: f.clock_in, clock_out: f.clock_out || null,
-      notes: f.notes, site_address: job.address || "", customer_name: job.client || "", is_service: isServiceJob(job),
-    })
-    onSaved()
+// Shifts this person already has that overlap [a, b). An open shift counts as running until now.
+async function overlaps(empId, a, b) {
+  const lo = new Date(new Date(a).getTime() - 24 * 3600e3).toISOString()
+  const { data } = await supabase.from("time_logs").select("id,job_name,clock_in,clock_out").eq("employee_id", empId).gte("clock_in", lo).lt("clock_in", b || new Date(new Date(a).getTime() + 24 * 3600e3).toISOString())
+  const A = new Date(a).getTime(), B = b ? new Date(b).getTime() : A + 60e3
+  return (data || []).filter((l) => new Date(l.clock_in).getTime() < B && (l.clock_out ? new Date(l.clock_out).getTime() : Date.now()) > A)
+}
+
+const jobFields = (job, label) => job
+  ? { job_id: job.id, job_name: job.name, site_address: job.address || "", customer_name: job.client || "", is_service: isServiceJob(job) }
+  : { job_id: null, job_name: label, site_address: "", customer_name: "", is_service: false }
+
+function AddShiftModal({ emps, jobs, preset, onClose, onSaved }) {
+  const [mode, setMode] = useState("schedule")
+  const [manual, setManual] = useState({ employee_id: preset, job_id: "", other: "", date: localToday(), in: "", out: "", notes: "" })
+  const [confirmOverlap, setConfirmOverlap] = useState(null)
+  const [err, setErr] = useState(""); const [busy, setBusy] = useState(false)
+  // From-schedule tab
+  const [date, setDate] = useState(localToday()); const [who, setWho] = useState(preset); const [note, setNote] = useState("")
+  const [sched, setSched] = useState(null); const [dayLogs, setDayLogs] = useState([]); const [adding, setAdding] = useState("")
+  const empById = Object.fromEntries(emps.map((e) => [e.id, e]))
+  const jobById = Object.fromEntries(jobs.map((j) => [j.id, j]))
+  const loadDay = async () => {
+    setSched(null)
+    let q = supabase.from("schedule_entries").select("*").eq("work_date", date).order("start_time")
+    if (who) q = q.eq("employee_id", who)
+    let lq = supabase.from("time_logs").select("id,employee_id,job_name,clock_in,clock_out").gte("clock_in", combineLocal(date, "00:00")).lt("clock_in", combineLocal(addDay(date, 1), "00:00"))
+    if (who) lq = lq.eq("employee_id", who)
+    const [{ data: se }, { data: tl }] = await Promise.all([q, lq])
+    setSched((se || []).filter((x) => empById[x.employee_id]))
+    setDayLogs(tl || [])
   }
+  useEffect(() => { if (mode === "schedule") loadDay() }, [mode, date, who])
+
+  const addFromSchedule = async (x) => {
+    const emp = empById[x.employee_id]; const job = x.job_id ? jobById[x.job_id] : null
+    setErr(""); setAdding(x.id)
+    const clock_in = combineLocal(date, hhmm(x.start_time)), clock_out = shiftOut(date, hhmm(x.start_time), hhmm(x.end_time))
+    const { error } = await supabase.from("time_logs").insert({
+      employee_id: emp.id, employee_name: emp.name, ...jobFields(job, x.label || "Scheduled shift"),
+      clock_in, clock_out, notes: note.trim(), entry_source: "schedule",
+    })
+    setAdding("")
+    if (error) return setErr(error.message)
+    await loadDay(); onSaved()
+  }
+  const fillManually = (x) => {
+    setManual({ employee_id: x.employee_id, job_id: x.job_id || (x.label ? "__other" : ""), other: x.job_id ? "" : x.label || "", date, in: hhmm(x.start_time), out: hhmm(x.end_time), notes: note })
+    setMode("manual")
+  }
+
+  const saveManual = async (force = false) => {
+    const f = manual; const emp = empById[f.employee_id]; const job = f.job_id && f.job_id !== "__other" ? jobById[f.job_id] : null
+    setErr("")
+    if (!emp) return setErr("Pick who the shift is for.")
+    if (!job && !(f.job_id === "__other" && f.other.trim())) return setErr("Pick a job, or choose Other and say what it was.")
+    if (!f.date || !f.in) return setErr("Date and start time are required.")
+    const clock_in = combineLocal(f.date, f.in), clock_out = f.out ? shiftOut(f.date, f.in, f.out) : null
+    if (clock_out && new Date(clock_out) - new Date(clock_in) > 16 * 3600e3 && !force) return setConfirmOverlap({ long: true })
+    if (!force) { const o = await overlaps(emp.id, clock_in, clock_out); if (o.length) return setConfirmOverlap({ list: o }) }
+    setBusy(true)
+    const { error } = await supabase.from("time_logs").insert({
+      employee_id: emp.id, employee_name: emp.name, ...jobFields(job, f.other.trim()),
+      clock_in, clock_out, notes: f.notes.trim(), entry_source: "manual",
+    })
+    setBusy(false)
+    if (error) return setErr(error.message)
+    onSaved(); onClose()
+  }
+
+  const tab = (k, l) => <button key={k} onClick={() => { setMode(k); setErr(""); setConfirmOverlap(null) }} style={{ border: "none", borderRadius: 8, padding: "7px 14px", fontWeight: 700, fontSize: 13, background: mode === k ? INK_BG : "transparent", color: mode === k ? "#fff" : MUTED, cursor: "pointer" }}>{l}</button>
+  const hasTime = (empId) => dayLogs.filter((l) => l.employee_id === empId)
+  const mf = manual; const setM = (k, v) => { setConfirmOverlap(null); setManual((p) => ({ ...p, [k]: v })) }
   return (
-    <Modal title="Add Time Entry" onClose={onClose}>
+    <Modal title="Add a Shift" onClose={onClose} width={640}>
+      <div style={{ display: "flex", gap: 4, background: PANEL, borderRadius: 10, padding: 4, marginBottom: 14, width: "fit-content" }}>{tab("schedule", "From schedule")}{tab("manual", "Enter times")}</div>
       {err && <div style={s.alert("error")}>{err}</div>}
-      <div style={s.grid2}>
-        <div style={s.field}><label style={s.label}>Employee</label><select style={s.input} value={f.employee_id} onChange={(e) => setF({ ...f, employee_id: e.target.value })}><option value="">— Select —</option>{emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></div>
-        <div style={s.field}><label style={s.label}>Job</label><select style={s.input} value={f.job_id} onChange={(e) => setF({ ...f, job_id: e.target.value })}><option value="">— Select —</option>{jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}</select></div>
-        <div style={s.field}><label style={s.label}>Clock In</label>
-          <div style={{ display: "flex", gap: 8 }}>
-            <input type="date" style={s.input} value={toLocalDate(f.clock_in)} onChange={(e) => setF({ ...f, clock_in: combineLocal(e.target.value, toLocalTime(f.clock_in) || "08:00") })} />
-            <input type="time" style={s.input} value={toLocalTime(f.clock_in)} onChange={(e) => setF({ ...f, clock_in: combineLocal(toLocalDate(f.clock_in) || todayStr(), e.target.value) })} />
+
+      {mode === "schedule" && <>
+        <div style={{ fontSize: 13, color: MUTED, marginBottom: 12 }}>Someone forgot to clock in? Pick the day and add their scheduled shift in one click. It's marked "From schedule" with your name so approvers can see it.</div>
+        <div style={s.grid2}>
+          <div style={s.field}><label style={s.label}>Day</label><input type="date" style={s.input} value={date} max={localToday()} onChange={(e) => setDate(e.target.value || localToday())} /></div>
+          <div style={s.field}><label style={s.label}>Person</label><select style={s.input} value={who} onChange={(e) => setWho(e.target.value)}><option value="">Everyone scheduled</option>{emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></div>
+        </div>
+        <div style={s.field}><label style={s.label}>Note (optional, saved on the shift)</label><input style={s.input} value={note} placeholder="e.g. Forgot to clock in, confirmed with Oscar" onChange={(e) => setNote(e.target.value)} /></div>
+        <div style={{ border: `1px solid ${BORDER}`, borderRadius: 10, overflow: "hidden", marginBottom: 14 }}>
+          {sched === null && <div style={{ padding: 16, color: MUTED, fontSize: 13 }}>Loading…</div>}
+          {sched?.length === 0 && <div style={{ padding: 16, color: MUTED, fontSize: 13 }}>Nobody{who ? ` named ${empById[who]?.name}` : ""} is on the schedule that day. Use "Enter times" instead.</div>}
+          {sched?.map((x, i) => {
+            const emp = empById[x.employee_id]; const job = x.job_id ? jobById[x.job_id] : null; const got = hasTime(x.employee_id)
+            const timed = x.start_time && x.end_time
+            return (
+              <div key={x.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 14px", borderTop: i ? `1px solid ${BORDER}` : "none", flexWrap: "wrap" }}>
+                <div style={{ flex: "1 1 200px", minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, color: INK }}>{emp.name}</div>
+                  <div style={{ fontSize: 12, color: MUTED }}>{job?.name || x.label || "No job"} · {timed ? `${fmtClock(x.start_time)} – ${fmtClock(x.end_time)}` : "no times on the schedule"}</div>
+                  {got.length > 0 && <div style={{ fontSize: 11.5, color: GD, marginTop: 3 }}>Already has time: {got.map((l) => `${fmtTime(l.clock_in)}–${l.clock_out ? fmtTime(l.clock_out) : "now"}`).join(", ")}</div>}
+                </div>
+                {timed
+                  ? <button style={{ ...(got.length ? s.btnSecondary : s.btnPrimary), width: "auto", padding: "8px 14px" }} disabled={!!adding} onClick={() => (!got.length || confirm(`${emp.name} already has time that day. Add the scheduled shift anyway?`)) && addFromSchedule(x)}>{adding === x.id ? "Adding…" : "Add shift"}</button>
+                  : null}
+                <button style={{ ...s.btnSecondary, padding: "8px 12px" }} onClick={() => fillManually(x)} title="Open this shift in Enter times to adjust before saving">{timed ? "Adjust" : "Enter times"}</button>
+              </div>
+            )
+          })}
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end" }}><button style={s.btnSecondary} onClick={onClose}>Done</button></div>
+      </>}
+
+      {mode === "manual" && <>
+        <div style={s.grid2}>
+          <div style={s.field}><label style={s.label}>Person</label><select style={s.input} value={mf.employee_id} onChange={(e) => setM("employee_id", e.target.value)}><option value="">— Select —</option>{emps.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></div>
+          <div style={s.field}><label style={s.label}>Job</label><select style={s.input} value={mf.job_id} onChange={(e) => setM("job_id", e.target.value)}><option value="">— Select —</option>{jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}<option value="__other">Other (Shop, Training…)</option></select></div>
+          {mf.job_id === "__other" && <div style={{ ...s.field, gridColumn: "1 / -1" }}><label style={s.label}>What was it?</label><input style={s.input} value={mf.other} placeholder="Shop, Training, Supply run…" onChange={(e) => setM("other", e.target.value)} /></div>}
+          <div style={s.field}><label style={s.label}>Day</label><input type="date" style={s.input} value={mf.date} max={localToday()} onChange={(e) => setM("date", e.target.value)} /></div>
+          <div style={s.field}><label style={s.label}>Start – End</label>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input type="time" style={s.input} value={mf.in} onChange={(e) => setM("in", e.target.value)} />
+              <span style={{ color: FAINT }}>–</span>
+              <input type="time" style={s.input} value={mf.out} onChange={(e) => setM("out", e.target.value)} />
+            </div>
+            <div style={{ fontSize: 11, color: MUTED, marginTop: 5 }}>Leave End blank if they're still on the job. An end before the start means past midnight.</div>
           </div>
         </div>
-        <div style={s.field}><label style={s.label}>Clock Out</label>
-          <div style={{ display: "flex", gap: 8 }}>
-            <input type="date" style={s.input} value={toLocalDate(f.clock_out)} onChange={(e) => setF({ ...f, clock_out: combineLocal(e.target.value, toLocalTime(f.clock_out) || "00:00") })} />
-            <input type="time" style={s.input} value={toLocalTime(f.clock_out)} onChange={(e) => setF({ ...f, clock_out: combineLocal(toLocalDate(f.clock_out) || todayStr(), e.target.value) })} />
-          </div>
+        <div style={s.field}><label style={s.label}>Note</label><input style={s.input} value={mf.notes} placeholder="e.g. Forgot to clock in" onChange={(e) => setM("notes", e.target.value)} /></div>
+        {mf.in && mf.out && <div style={{ fontSize: 13, color: MUTED, marginBottom: 10 }}>Shift length: <b style={{ color: GD }}>{duration(combineLocal(mf.date, mf.in), shiftOut(mf.date, mf.in, mf.out))}</b></div>}
+        {confirmOverlap?.list && <div style={s.alert("warning")}>This overlaps time {empById[mf.employee_id]?.name} already has: {confirmOverlap.list.map((l) => `${l.job_name} ${fmtTime(l.clock_in)}–${l.clock_out ? fmtTime(l.clock_out) : "now"}`).join(", ")}. Add it anyway?</div>}
+        {confirmOverlap?.long && <div style={s.alert("warning")}>That shift is over 16 hours. Add it anyway?</div>}
+        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+          <button style={s.btnSecondary} onClick={onClose}>Cancel</button>
+          <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 22px" }} disabled={busy} onClick={() => saveManual(!!confirmOverlap)}>{busy ? "Adding…" : confirmOverlap ? "Add anyway" : "Add shift"}</button>
         </div>
-      </div>
-      <div style={s.field}><label style={s.label}>Notes</label><input style={s.input} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></div>
-      <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button style={s.btnSecondary} onClick={onClose}>Cancel</button><button style={{ ...s.btnPrimary, width: "auto", padding: "10px 22px" }} onClick={save}>Add Entry</button></div>
+      </>}
     </Modal>
   )
 }
@@ -1266,8 +1401,8 @@ function Export() {
       logs.forEach((l) => lines.push(`TIMERTXN\tTIMER\t${fmtDate(l.clock_in)}\t${l.job_name}\t${l.employee_name}\tHourly\t${durationHours(l.clock_in, l.clock_out).toFixed(2)}\t${l.notes || ""}`))
       dl("empire_timecard.iif", lines.join("\n"), "text/plain")
     } else {
-      const h = "Employee,Job,Customer,Site Address,Date,Clock In,Clock Out,Hours,Notes"
-      const rows = logs.map((l) => [l.employee_name, l.job_name, l.customer_name || "", l.site_address || "", fmtDate(l.clock_in), fmtTime(l.clock_in), fmtTime(l.clock_out), durationHours(l.clock_in, l.clock_out).toFixed(2), l.notes || ""].map((v) => `"${v}"`).join(",")).join("\n")
+      const h = "Employee,Job,Customer,Site Address,Date,Clock In,Clock Out,Hours,Notes,Entry Type,Added By,Edited By"
+      const rows = logs.map((l) => [l.employee_name, l.job_name, l.customer_name || "", l.site_address || "", fmtDate(l.clock_in), fmtTime(l.clock_in), fmtTime(l.clock_out), durationHours(l.clock_in, l.clock_out).toFixed(2), l.notes || "", entrySourceLabel(l.entry_source) || "Clock in", l.added_by_name || "", l.edited_by_name || ""].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n")
       dl("empire_timecard.csv", h + "\n" + rows, "text/csv")
     }
     setDone(true); setTimeout(() => setDone(false), 3000)
