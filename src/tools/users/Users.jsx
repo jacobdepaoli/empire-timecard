@@ -207,7 +207,7 @@ function AddUser({ onClose, onDone }) {
       <div style={s.field}><label style={s.label}>Login email</label><input style={s.input} type="email" value={f.email} onChange={(e) => set("email", e.target.value)} /></div>
       <div style={s.field}><label style={s.label}>Access level</label>
         <select style={s.input} value={f.level} onChange={(e) => set("level", e.target.value)}>
-          <option value="crew">Crew</option><option value="admin">Admin</option><option value="owner">Owner (admin, hidden from crew lists)</option>
+          <option value="crew">Crew</option><option value="admin">Admin</option><option value="owner">Owner (admin, no time clock or timecard)</option>
         </select></div>
       {f.level !== "owner" && <div style={s.field}><label style={s.label}>Title</label><input style={s.input} value={f.role} onChange={(e) => set("role", e.target.value)} placeholder="e.g. Journeyman" /></div>}
       <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, color: TEXT, marginBottom: 12, cursor: "pointer" }}>
