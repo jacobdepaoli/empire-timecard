@@ -5,6 +5,7 @@
 //   update_email    { id, email }              → { ok: true }
 //   set_access      { id, enabled }            → { ok: true }   (off = can't sign in; sessions end within the hour)
 //   set_admin       { id, is_admin }           → { ok: true }
+//   set_hidden      { id, is_hidden }          → { ok: true }   (hidden = only the super admin can see them)
 //   delete          { id }                     → { ok: true }   (only accounts with no work history)
 // The super admin can't turn off their own access or admin rights (no lockout).
 import { createClient } from "npm:@supabase/supabase-js@2"
@@ -59,7 +60,7 @@ Deno.serve(async (req) => {
 
   switch (body.action) {
     case "list": {
-      const { data: emps, error } = await admin.from("employees").select("id,name,email,role,is_admin,is_owner,is_super,active,must_change_password,photo_url,created_at").order("name")
+      const { data: emps, error } = await admin.from("employees").select("id,name,email,role,is_admin,is_owner,is_super,is_hidden,active,must_change_password,photo_url,created_at").order("name")
       if (error) return json({ error: "Couldn't load accounts." }, 500)
       const auth: Record<string, any> = {}
       for (let page = 1; page < 20; page++) {
@@ -89,7 +90,7 @@ Deno.serve(async (req) => {
         return json({ error: taken ? "That email already has a login." : "Couldn't create the login." }, 400)
       }
 
-      const row: Record<string, unknown> = { id: created.user.id, email, name, active: true, is_owner: !!e.is_owner, is_super: false, must_change_password: true }
+      const row: Record<string, unknown> = { id: created.user.id, email, name, active: true, is_owner: !!e.is_owner, is_super: false, is_hidden: !!e.is_hidden, must_change_password: true }
       for (const k of EMPLOYEE_FIELDS) if (k in e && k !== "name") row[k] = e[k]
       if (e.is_owner) row.is_admin = true
       const { error: iErr } = await admin.from("employees").insert(row)
@@ -133,6 +134,13 @@ Deno.serve(async (req) => {
       const t = await target(body.id); if (t.error) return json({ error: t.error }, 400)
       if (body.id === me.id) return json({ error: "You can't change your own admin rights." }, 400)
       await admin.from("employees").update({ is_admin: !!body.is_admin }).eq("id", body.id)
+      return json({ ok: true })
+    }
+
+    case "set_hidden": {
+      const t = await target(body.id); if (t.error) return json({ error: t.error }, 400)
+      if (body.id === me.id || t.emp!.is_super) return json({ error: "The super admin can't be hidden." }, 400)
+      await admin.from("employees").update({ is_hidden: !!body.is_hidden }).eq("id", body.id)
       return json({ ok: true })
     }
 

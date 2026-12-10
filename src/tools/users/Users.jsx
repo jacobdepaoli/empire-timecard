@@ -73,6 +73,7 @@ export default function Users({ user }) {
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <span style={{ fontWeight: 700, color: INK }}>{u.name}</span><Level u={u} />
+                {u.is_hidden && <span style={s.badge("#475569", "#e8ecf1")}>Hidden</span>}
                 {u.login_disabled && <span style={s.badge(DANGER, "#fdecea")}>Access off</span>}
                 {!u.login_disabled && u.must_change_password && <span style={s.badge(WARN, "#fdf3e3")}>Temp password</span>}
               </div>
@@ -129,7 +130,7 @@ function UserModal({ u, me, onClose, onChanged }) {
       {err && <div style={s.alert("error")}>{err}</div>}
       {msg && <div style={{ background: GSOFT, color: GD, borderRadius: 10, padding: "8px 12px", fontSize: 13, marginBottom: 12 }}>{msg}</div>}
       <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
-        <Level u={u} /><span style={{ fontSize: 12, color: MUTED }}>{u.role} · last sign-in {ago(u.last_sign_in_at).toLowerCase()}</span>
+        <Level u={u} />{u.is_hidden && <span style={s.badge("#475569", "#e8ecf1")}>Hidden</span>}<span style={{ fontSize: 12, color: MUTED }}>{u.role} · last sign-in {ago(u.last_sign_in_at).toLowerCase()}</span>
       </div>
 
       <div style={row}>
@@ -152,6 +153,14 @@ function UserModal({ u, me, onClose, onChanged }) {
           <button style={s.btnSecondary} disabled={!!busy} onClick={() => act("admin", { action: "set_admin", id: u.id, is_admin: !u.is_admin }, u.is_admin ? `${u.name} is now crew.` : `${u.name} is now an admin.`)}>
             {busy === "admin" ? "Saving…" : u.is_admin ? "Remove admin" : "Make admin"}</button>}
       </div>
+
+      {!self && !u.is_super && (
+        <div style={row}>
+          {label("Hidden", u.is_hidden ? "Only you can see them. Not in any list, directory, chat, schedule, or approvals for anyone else, admins included." : "Visible to the crew as usual.")}
+          <button style={s.btnSecondary} disabled={!!busy} onClick={() => act("hidden", { action: "set_hidden", id: u.id, is_hidden: !u.is_hidden }, u.is_hidden ? `${u.name} is visible again.` : `${u.name} is now hidden from everyone but you.`)}>
+            {busy === "hidden" ? "Saving…" : u.is_hidden ? "Unhide" : "Hide"}</button>
+        </div>
+      )}
 
       <div style={row}>
         {label("Access", u.login_disabled ? "Turned off: can't sign in. History is kept." : "Can sign in.")}
@@ -179,13 +188,13 @@ function UserModal({ u, me, onClose, onChanged }) {
 }
 
 function AddUser({ onClose, onDone }) {
-  const [f, setF] = useState({ name: "", email: "", role: "Apprentice", level: "crew" })
+  const [f, setF] = useState({ name: "", email: "", role: "Apprentice", level: "crew", hidden: false })
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [made, setMade] = useState(null)
   const set = (k, v) => setF((p) => ({ ...p, [k]: v, ...(k === "name" && !p.emailTouched ? { email: v.trim() ? `${v.trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9]/g, "")}@${BRAND.emailDomain}` : "" } : {}), ...(k === "email" ? { emailTouched: true } : {}) }))
   const submit = async () => {
     setErr(""); if (!f.name.trim()) return setErr("Add a name.")
     setBusy(true)
-    const r = await call({ action: "create", employee: { name: f.name.trim(), email: f.email, role: f.level === "owner" ? "Owner" : f.role, is_admin: f.level !== "crew", is_owner: f.level === "owner" } })
+    const r = await call({ action: "create", employee: { name: f.name.trim(), email: f.email, role: f.level === "owner" ? "Owner" : f.role, is_admin: f.level !== "crew", is_owner: f.level === "owner", is_hidden: f.hidden } })
     setBusy(false)
     if (r.error) return setErr(r.error)
     setMade({ ...f, pw: r.temp_password }); await onDone()
@@ -201,6 +210,10 @@ function AddUser({ onClose, onDone }) {
           <option value="crew">Crew</option><option value="admin">Admin</option><option value="owner">Owner (admin, hidden from crew lists)</option>
         </select></div>
       {f.level !== "owner" && <div style={s.field}><label style={s.label}>Title</label><input style={s.input} value={f.role} onChange={(e) => set("role", e.target.value)} placeholder="e.g. Journeyman" /></div>}
+      <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, color: TEXT, marginBottom: 12, cursor: "pointer" }}>
+        <input type="checkbox" checked={f.hidden} onChange={(e) => set("hidden", e.target.checked)} style={{ marginTop: 2 }} />
+        <span><strong>Hidden</strong>: only you can see this person. Everyone else, admins included, won't see them in any list, directory, chat, or schedule.</span>
+      </label>
       <div style={{ fontSize: 12, color: MUTED, marginBottom: 14 }}>Creates the login and shows a one-time temporary password. Add phone, pay, and the rest in TimeCard → Team.</div>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <button style={s.btnGhost} onClick={onClose}>Cancel</button>
