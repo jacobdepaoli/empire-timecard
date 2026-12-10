@@ -6,7 +6,7 @@
 // named YYYY_MM_DD_<name>, visible only to this same group.
 import { useEffect, useMemo, useState } from "react"
 import { supabase } from "../../supabase.js"
-import { s, G, GD, GSOFT, INK, INK_BG, TEXT, MUTED, FAINT, BORDER, SURFACE, PANEL, DANGER, WARN, WSOFT } from "../../theme.js"
+import { s, G, GD, GSOFT, INK, INK_BG, TEXT, MUTED, FAINT, BORDER, SURFACE, PANEL, DANGER, DSOFT, WARN, WSOFT } from "../../theme.js"
 import { Icon, Modal } from "../../ui.jsx"
 
 const STATUS = {
@@ -64,6 +64,13 @@ export default function Formation({ user }) {
   }, [])
 
   const docsFor = (id) => docs.filter((d) => d.formation_item_id === id)
+  const togglePriority = async (it) => {
+    const priority = !it.priority
+    setItems((l) => l.map((x) => (x.id === it.id ? { ...x, priority } : x)))
+    const { error } = await supabase.from("formation_items").update({ priority }).eq("id", it.id)
+    if (error) setErr("Couldn't update that item.")
+    load()
+  }
   const setStatus = async (it, status) => {
     setItems((l) => l.map((x) => (x.id === it.id ? { ...x, status } : x)))
     const { error } = await supabase.from("formation_items").update({ status }).eq("id", it.id)
@@ -76,11 +83,12 @@ export default function Formation({ user }) {
   const all = items || []
   const counts = { todo: 0, waiting: 0, done: 0 }; all.forEach((x) => { counts[x.status]++ })
   const pct = all.length ? Math.round((counts.done / all.length) * 100) : 0
-  const TABS = { mine: (x) => (x.assignees || []).includes(user.id) && x.status !== "done", open: (x) => x.status !== "done", todo: (x) => x.status === "todo", waiting: (x) => x.status === "waiting", done: (x) => x.status === "done", all: () => true }
+  const TABS = { priority: (x) => x.priority && x.status !== "done", mine: (x) => (x.assignees || []).includes(user.id) && x.status !== "done", open: (x) => x.status !== "done", todo: (x) => x.status === "todo", waiting: (x) => x.status === "waiting", done: (x) => x.status === "done", all: () => true }
   const term = q.trim().toLowerCase()
   const shown = all.filter(TABS[tab]).filter((x) => !term || [x.title, x.category, x.waiting_on, x.notes, x.website, x.username, ...(x.contacts || []).flatMap((c) => [c.name, c.company, c.email])].some((v) => (v || "").toLowerCase().includes(term)))
   const groups = useMemo(() => {
     const m = {}; shown.forEach((x) => (m[x.category || "Other"] ||= []).push(x))
+    Object.values(m).forEach((l) => l.sort((a, b) => (b.priority === true) - (a.priority === true)))   // priority first, otherwise keep order
     const order = (c) => { const i = CATEGORIES.indexOf(c); return i < 0 ? 99 : i }
     return Object.entries(m).sort(([a], [b]) => order(a) - order(b) || a.localeCompare(b))
   }, [shown])
@@ -107,7 +115,7 @@ export default function Formation({ user }) {
       </div>
 
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0 10px" }}>
-        {[["open", "Open"], ["mine", "Assigned to me"], ["todo", "To do"], ["waiting", "Waiting"], ["done", "Done"], ["all", "All"]].map(([k, l]) => (
+        {[["open", "Open"], ["priority", "Priority"], ["mine", "Assigned to me"], ["todo", "To do"], ["waiting", "Waiting"], ["done", "Done"], ["all", "All"]].map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} style={{ ...s.btnSecondary, padding: "7px 13px", fontSize: 13, background: tab === k ? INK_BG : SURFACE, color: tab === k ? "#fff" : TEXT, borderColor: tab === k ? INK_BG : BORDER }}>
             {l} <span style={{ opacity: .6 }}>{all.filter(TABS[k]).length}</span>
           </button>
@@ -128,7 +136,7 @@ export default function Formation({ user }) {
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
             <span style={{ fontWeight: 800, color: INK, fontSize: 15 }}>{cat}</span><span style={{ fontSize: 12, color: FAINT }}>{list.filter((x) => x.status === "done").length}/{list.length}</span>
           </div>
-          {list.map((it) => <Row key={it.id} it={it} me={user.id} assignees={(it.assignees || []).map((id) => team.find((p) => p.id === id)).filter(Boolean)} docs={docsFor(it.id)} onToggle={() => setStatus(it, it.status === "done" ? "todo" : "done")} onOpen={() => setEdit(it)} onUpload={() => setUpload({ item: it })} />)}
+          {list.map((it) => <Row key={it.id} it={it} me={user.id} assignees={(it.assignees || []).map((id) => team.find((p) => p.id === id)).filter(Boolean)} docs={docsFor(it.id)} onToggle={() => setStatus(it, it.status === "done" ? "todo" : "done")} onOpen={() => setEdit(it)} onUpload={() => setUpload({ item: it })} onPriority={() => togglePriority(it)} />)}
         </div>
       ))}
 
@@ -138,10 +146,10 @@ export default function Formation({ user }) {
   )
 }
 
-function Row({ it, me, assignees, docs, onToggle, onOpen, onUpload }) {
+function Row({ it, me, assignees, docs, onToggle, onOpen, onUpload, onPriority }) {
   const done = it.status === "done", st = STATUS[it.status], due = !done && dueLabel(it.due_date)
   return (
-    <div className="lift" style={{ ...s.card, display: "flex", gap: 14, alignItems: "flex-start", padding: "14px 16px", marginBottom: 8, cursor: "pointer", opacity: done ? 0.8 : 1 }} onClick={onOpen}>
+    <div className="lift" style={{ ...s.card, display: "flex", gap: 14, alignItems: "flex-start", padding: "14px 16px", marginBottom: 8, cursor: "pointer", opacity: done ? 0.8 : 1, ...(it.priority && !done ? { borderLeft: `4px solid ${DANGER}` } : {}) }} onClick={onOpen}>
       <button title={done ? "Mark not done" : "Check off as done"} onClick={(e) => { e.stopPropagation(); onToggle() }}
         style={{ flexShrink: 0, width: 30, height: 30, marginTop: 1, borderRadius: 9, border: `2px solid ${done ? G : BORDER}`, background: done ? G : SURFACE, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>
         {done && <Icon name="check" size={18} color="#fff" />}
@@ -149,6 +157,7 @@ function Row({ it, me, assignees, docs, onToggle, onOpen, onUpload }) {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontWeight: 800, color: INK, fontSize: 15.5, textDecoration: done ? "line-through" : "none", textDecorationColor: FAINT }}>{it.title}</span>
+          {it.priority && !done && <span style={{ ...s.badge(DANGER), display: "inline-flex", alignItems: "center", gap: 4 }}><Icon name="flag" size={11} color={DANGER} />Priority</span>}
           <span style={s.badge(st.color)}>{st.label}</span>
           {due && <span style={s.badge(due.late ? DANGER : MUTED)}>{due.text}</span>}
         </div>
@@ -171,7 +180,13 @@ function Row({ it, me, assignees, docs, onToggle, onOpen, onUpload }) {
           {done && !docs.length && <button style={{ ...s.btnGhost, padding: "4px 8px", fontSize: 12.5, color: GD, display: "flex", alignItems: "center", gap: 5 }} onClick={onUpload}><Icon name="upload" size={13} /> Upload license / confirmation</button>}
         </div>
       </div>
-      <Icon name="chevron" size={16} color={FAINT} />
+      <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+        <button title={it.priority ? "Remove priority" : "Mark as priority"} onClick={(e) => { e.stopPropagation(); onPriority() }}
+          style={{ border: `1.5px solid ${it.priority ? DANGER : "transparent"}`, background: it.priority ? DSOFT : "transparent", borderRadius: 9, padding: 6, display: "flex", cursor: "pointer" }}>
+          <Icon name="flag" size={17} color={it.priority ? DANGER : FAINT} />
+        </button>
+        <Icon name="chevron" size={16} color={FAINT} />
+      </div>
     </div>
   )
 }
@@ -220,7 +235,7 @@ function ItemModal({ it, user, team, categories, docs, onClose, onSaved, onUploa
   const isNew = !it.id
   const [f, setF] = useState({
     title: it.title || "", category: it.category || CATEGORIES[0], status: it.status || "todo", waiting_on: it.waiting_on || "", due_date: it.due_date || "", notes: it.notes || "",
-    website: it.website || "", username: it.username || "",
+    website: it.website || "", username: it.username || "", priority: !!it.priority,
   })
   const [assignees, setAssignees] = useState(it.assignees || [])
   const blankContact = { name: "", company: "", phone: "", email: "", address: "" }
@@ -282,6 +297,9 @@ function ItemModal({ it, user, team, categories, docs, onClose, onSaved, onUploa
           {Object.entries(STATUS).map(([k, v]) => <button key={k} onClick={() => set("status", k)} style={{ ...s.btnSecondary, flex: 1, padding: "9px 10px", background: f.status === k ? (k === "waiting" ? WSOFT : k === "done" ? GSOFT : PANEL) : SURFACE, color: f.status === k ? v.color : TEXT, borderColor: f.status === k ? v.color : BORDER, fontWeight: f.status === k ? 800 : 600 }}>{k === "done" && "✓ "}{v.label}</button>)}
         </div>
       </div>
+      <button onClick={() => set("priority", !f.priority)} style={{ ...s.btnSecondary, display: "flex", alignItems: "center", gap: 7, marginBottom: 15, background: f.priority ? DSOFT : SURFACE, color: f.priority ? DANGER : TEXT, borderColor: f.priority ? DANGER : BORDER, fontWeight: f.priority ? 800 : 600 }}>
+        <Icon name="flag" size={15} color={f.priority ? DANGER : MUTED} />{f.priority ? "Priority" : "Mark as priority"}
+      </button>
       {f.status === "waiting" && <div style={s.field}><label style={s.label}>Waiting on</label><input style={s.input} value={f.waiting_on} onChange={(e) => set("waiting_on", e.target.value)} placeholder="e.g. Contractor number from NSCB" /></div>}
       <div style={two}>
         <div style={s.field}><label style={s.label}>Group</label><input style={s.input} list="formation-cats" value={f.category} onChange={(e) => set("category", e.target.value)} /><datalist id="formation-cats">{categories.map((c) => <option key={c} value={c} />)}</datalist></div>

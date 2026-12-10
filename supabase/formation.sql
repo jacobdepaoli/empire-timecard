@@ -230,7 +230,8 @@ create trigger formation_assign_event after insert or update of assigned_to on p
 -- contacts   jsonb array of {name, company, phone, email, address} (replaces handler_*)
 alter table public.formation_items
   add column if not exists assignees uuid[] not null default '{}',
-  add column if not exists contacts jsonb not null default '[]'::jsonb;
+  add column if not exists contacts jsonb not null default '[]'::jsonb,
+  add column if not exists priority boolean not null default false;   -- flagged items sort first, red flag
 
 -- Backfill from the single-value columns (before the new trigger exists, so no alerts go out).
 update public.formation_items set assignees = array[assigned_to] where assigned_to is not null and assignees = '{}';
