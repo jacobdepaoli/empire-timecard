@@ -4,7 +4,7 @@
 //   { action: "public_key" }                 → the VAPID public key browsers subscribe with (no login)
 //   { action: "test" } + user JWT            → "Notifications are on" to the caller's devices
 //   { event: ..., row | rows } + x-cron-key  → announcement, schedule, message, timeoff_request,
-//                                              timeoff_decision, suggestion_new, suggestion_update,
+//                                              timeoff_decision, suggestion_new, suggestion_update, formation_assigned,
 //                                              timecard_stage (trigger), payroll_daily (pg_cron, once a day),
 //                                              urgent (admin urgent update: everyone in the audience, ignores settings)
 // verify_jwt = false (triggers and public_key have no user login; test checks the JWT itself).
@@ -17,7 +17,7 @@ const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } })
 
 // What each person gets unless they change it in My settings.
-const DEFAULTS: Record<string, boolean> = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true, timecards: true }
+const DEFAULTS: Record<string, boolean> = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true, timecards: true, formation: true }
 const wants = (e: any, key: string) => { const v = e.notify_prefs?.[key]; return v === undefined || v === null ? DEFAULTS[key] : !!v }
 
 async function getSecret(key: string) { const { data } = await db.from("app_secrets").select("value").eq("key", key).maybeSingle(); return data?.value || "" }
@@ -175,6 +175,9 @@ async function handle(ev: any) {
     }
     case "payroll_daily":
       return payrollDaily()
+    case "formation_assigned":
+      if (!r.assigned_to) return { skipped: "no assignee" }
+      return deliver([r.assigned_to], "formation", { title: "✅ Formation item for you", body: `${r.by ? `${String(r.by).split(" ")[0]} assigned you: ` : ""}${clip(r.title, 120)}`, url: "/#/formation", tag: `form-${r.id}` })
     case "suggestion_update":
       if (!r.author_id) return { skipped: "no author" }
       return deliver([r.author_id], "suggestions", { title: `💡 Your suggestion: ${STATUS[r.status] || r.status}`, body: r.response ? `${clip(r.title, 60)} · ${clip(r.response, 120)}` : clip(r.title, 140), url: `/#/suggestions/${r.id}`, tag: `sug-${r.id}` })

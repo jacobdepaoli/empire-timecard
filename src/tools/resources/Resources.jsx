@@ -65,7 +65,7 @@ export default function Resources({ user }) {
                   {r.kind === "link" ? <Icon name="link" size={17} color={GD} /> : ext(r.file_name) || <Icon name="file" size={17} color={GD} />}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, color: INK, fontSize: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{r.title}</div>
+                  <div style={{ fontWeight: 700, color: INK, fontSize: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{r.restricted && <span title="Formation team only"><Icon name="lock" size={12} color={MUTED} /> </span>}{r.title}</div>
                   <div style={{ fontSize: 12, color: MUTED, overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>{r.description || (r.kind === "file" ? `${r.file_name} · ${kb(r.file_size)}` : r.url)}</div>
                 </div>
                 {user.is_admin ? (
@@ -102,7 +102,8 @@ function ResourceModal({ r, user, categories, onClose, onSaved }) {
     const rec = { kind: f.kind, title: f.title.trim(), category: f.category.trim(), description: f.description.trim(), url: f.kind === "link" ? f.url.trim() : "" }
     if (file) {
       const safe = file.name.replace(/[^\w.\-]+/g, "_")
-      const path = `${rec.category.replace(/[^\w]+/g, "-").toLowerCase()}/${Date.now()}-${safe}`
+      // Formation-team documents stay under formation/ so storage keeps them private too.
+      const path = r.restricted ? `formation/${Date.now()}-${safe}` : `${rec.category.replace(/[^\w]+/g, "-").toLowerCase()}/${Date.now()}-${safe}`
       const { error } = await supabase.storage.from("resources").upload(path, file, { contentType: file.type || "application/octet-stream" })
       if (error) { setBusy(false); return setErr("Upload failed. Check the file and try again.") }
       if (r.file_path) await supabase.storage.from("resources").remove([r.file_path])

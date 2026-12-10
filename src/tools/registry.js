@@ -21,6 +21,7 @@ import Customers from "./customers/Customers.jsx"
 import Plans from "./plans/Plans.jsx"
 import Suggestions from "./suggestions/Suggestions.jsx"
 import Training from "./training/Training.jsx"
+import Formation from "./formation/Formation.jsx"
 
 export const TOOLS = [
   { id: "timecard",      name: "TimeCard",      icon: "clock",     desc: "Clock in and out, timecards, T&M sheets", component: TimeCardTool, fullScreen: true },
@@ -36,6 +37,7 @@ export const TOOLS = [
   { id: "suggestions",   name: "Suggestion Box", icon: "bulb",     desc: "Ideas to make the hub and the job better", component: Suggestions },
   { id: "proposals",     name: "Proposals",     icon: "file",      desc: "Walkthrough and email-lead proposals with AI pricing", component: Proposals, adminOnly: true, allow: (u) => u.is_super || u.can_propose },
   { id: "customers",     name: "Customers",     icon: "contact",   desc: "Customers, GCs, vendors, W\u20119s, and insurance", component: Customers, adminOnly: true },
+  { id: "formation",     name: "Formation",     icon: "checklist", desc: "Company setup checklist: licenses, numbers, logins, and who's handling what", component: Formation, adminOnly: true, allow: (u) => u.is_super || u.can_formation },
   { id: "offers",        name: "Offers",        icon: "file",      desc: "Employment offer letters: build, send, e-sign", component: Offers, adminOnly: true },
   { id: "users",         name: "Users & Logins", icon: "lock",   desc: "Add logins, reset passwords, turn access on or off", component: Users, superOnly: true },
   { id: "crew",          name: "The Crew",      icon: "users",     desc: "Profiles, birthdays, who's who",          component: Crew },

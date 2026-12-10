@@ -32,8 +32,11 @@ export default function App() {
       await supabase.auth.signOut(); setUser(null)
     } else {
       // Proposals access comes from proposal_settings.users (checked in the database).
-      const { data: cp } = data.is_admin ? await supabase.rpc("can_propose") : { data: false }
-      setAuthErr(""); setUser({ ...data, can_propose: !!cp })
+      // Formation checklist access comes from formation_settings.users (checked in the database).
+      const [{ data: cp }, { data: cf }] = data.is_admin
+        ? await Promise.all([supabase.rpc("can_propose"), supabase.rpc("can_formation")])
+        : [{ data: false }, { data: false }]
+      setAuthErr(""); setUser({ ...data, can_propose: !!cp, can_formation: !!cf })
     }
     setLoading(false)
   }
