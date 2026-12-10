@@ -8,7 +8,7 @@ import { pushSupport, enablePush, disablePush, devicePushOn } from "./push.js"
 import { TOOLS } from "./tools/registry.js"
 import { arrangeTools, tileName, tileDesc, tileColor, tileIconColor, tileVars, glassVars, GLASS_DEFAULT, TEXT_COLORS, tileText, TILE_COLORS, TILE_STYLES, FONTS, loadFont, applyFont } from "./home.js"
 
-export const NOTIFY_DEFAULTS = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true, timecards: true }
+export const NOTIFY_DEFAULTS = { announcements: true, schedule: true, messages: true, channels: false, timeoff: true, suggestions: true, timecards: true, formation: true }
 const WALL_BUCKET = "wallpapers"
 
 // Resolve the saved choice to light/dark and put it on <html> (theme.js reads data-theme).
@@ -106,6 +106,7 @@ export function MySettings({ user, setUser, section }) {
     ["channels", "Channel messages", "Every message in crew-wide channels (can be a lot)"],
     ["timeoff", "Time off", user.is_admin ? "New requests from the crew, and answers to yours" : "When your request is approved or denied"],
     ["suggestions", "Suggestion box", user.is_admin ? "New ideas from the crew, and updates on yours" : "When there's an update on an idea you posted"],
+    ...(user.can_formation || user.is_super ? [["formation", "Formation checklist", "When a checklist item is assigned to you"]] : []),
   ]
 
   return (
