@@ -357,19 +357,33 @@ function Editor({ user, id }) {
   }, [attKey])
   const sizeText = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`
   // Export PDF: saves pending edits, then the server renders the same PDF the customer gets.
-  // The tab opens first (on the click) so Safari doesn't block it as a popup.
+  // Phones (especially the home-screen app) block tabs opened after a wait, so when the PDF is
+  // ready we show Open / Share buttons the user taps. Desktop also starts the download right away.
+  const [pdfOut, setPdfOut] = useState(null) // { url, view, name, file }
   const exportPdf = async () => {
-    const w = window.open("about:blank", "_blank")
-    clearTimeout(timer.current); setBusy("export_pdf"); setErr("")
+    clearTimeout(timer.current); setBusy("export_pdf"); setErr(""); setPdfOut(null)
     if (editable && !uploaded) {
       const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted"]
       await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, p[f]])), total: totalFor(p) }).eq("id", id)
       setSaving(false)
     }
     const r = await callProposals({ action: "export_pdf", id })
-    setBusy("")
-    if (r.error || !r.url) { if (w) w.close(); return setErr(r.error || "Couldn't make the PDF.") }
-    if (w) w.location.href = r.url; else window.location.href = r.url
+    if (r.error || !r.url) { setBusy(""); return setErr(r.error || "Couldn't make the PDF.") }
+    let file = null
+    try {
+      if (navigator.canShare) {
+        const blob = await (await fetch(r.view || r.url)).blob()
+        const f = new File([blob], r.name, { type: "application/pdf" })
+        if (navigator.canShare({ files: [f] })) file = f
+      }
+    } catch { /* sharing is optional */ }
+    setBusy(""); setPdfOut({ url: r.url, view: r.view || r.url, name: r.name, file })
+    if (!window.matchMedia("(pointer: coarse)").matches) {
+      const link = document.createElement("a"); link.href = r.url; link.download = r.name; document.body.appendChild(link); link.click(); link.remove()
+    }
+  }
+  const sharePdf = async () => {
+    try { await navigator.share({ files: [pdfOut.file], title: pdfOut.name }) } catch (e) { if (e?.name !== "AbortError") window.open(pdfOut.view, "_blank") }
   }
   const openPdf = async (path) => {
     const { data } = await supabase.storage.from("proposals").createSignedUrl(path, 300)
@@ -446,6 +460,12 @@ function Editor({ user, id }) {
       </div>
       {err && <div style={s.alert("error")}>{err}</div>}
       {msg && <div style={s.alert("success")}>{msg}</div>}
+      {pdfOut && <div style={{ ...s.alert("success"), display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <span style={{ flex: "1 1 180px", minWidth: 0, overflowWrap: "anywhere" }}>PDF ready: {pdfOut.name}</span>
+        <a href={pdfOut.view} target="_blank" rel="noreferrer" style={{ ...s.btnSecondary, textDecoration: "none" }}>Open PDF</a>
+        {pdfOut.file && <button style={s.btnSecondary} onClick={sharePdf}>Share / Save</button>}
+        <button style={s.btnGhost} onClick={() => setPdfOut(null)} aria-label="Close">✕</button>
+      </div>}
       {p.last_error && <div style={s.alert("warning")}>Last problem: {p.last_error}</div>}
       {p.reply_flag && ["sent", "viewed"].includes(p.status) && (
         <div style={{ ...s.alert("success"), lineHeight: 1.5 }}>

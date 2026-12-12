@@ -603,9 +603,10 @@ async function staffAction(me: any, s: any, b: any) {
         }
         const path = `${p.id}/export.pdf`
         await upload(path, pdf, "application/pdf")
-        const { data } = await db.storage.from("proposals").createSignedUrl(path, 600, { download: name })
+        const { data } = await db.storage.from("proposals").createSignedUrl(path, 3600, { download: name })
+        const { data: view } = await db.storage.from("proposals").createSignedUrl(path, 3600)
         if (!data?.signedUrl) return json({ error: "Couldn't create the download link." }, 500)
-        return json({ url: data.signedUrl, name })
+        return json({ url: data.signedUrl, view: view?.signedUrl || data.signedUrl, name })
       } catch (e) { return json({ error: (e as Error).message }, 500) }
     }
     case "resend": {
