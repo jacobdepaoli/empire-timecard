@@ -216,7 +216,7 @@ export function renderProposalHTML(input, a) {
         ${c.discount ? `<div class="was">Original price <s>${money(c.subtotal)}</s></div>` : ''}
         <div class="big">${money(c.total)}</div>${c.picked ? `<div class="cht">${esc(c.picked.label)}: ${esc(c.picked.title)}</div>` : ''}`}
         ${c.discount ? `<div class="tag">${esc((p.discount?.label || 'DISCOUNT').toUpperCase())} · SAVE ${money(c.discount)}</div>` : ''}
-        <div class="small">Permitted, installed, tested, and cleaned up. No sales tax.${c.options.length ? ` Optional add-on${c.options.length === 1 ? '' : 's'} priced separately.` : ''}</div>
+        <div class="small">${p.permitted === false ? 'Installed' : 'Permitted, installed'}, tested, and cleaned up. No sales tax.${c.options.length ? ` Optional add-on${c.options.length === 1 ? '' : 's'} priced separately.` : ''}</div>
       </div>
       <div class="ov"><div class="kick">PROJECT OVERVIEW</div>
         ${overview.map((t) => `<p>${esc(t)}</p>`).join('') || '<p>&nbsp;</p>'}

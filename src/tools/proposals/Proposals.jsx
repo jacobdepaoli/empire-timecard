@@ -277,7 +277,7 @@ function Editor({ user, id }) {
     clearTimeout(timer.current); setSaving(true)
     timer.current = setTimeout(async () => {
       const t = totalFor(next)
-      const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount"]
+      const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted"]
       const { error } = await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, next[f]])), total: t }).eq("id", id)
       setSaving(false); if (error) setErr(error.message)
     }, 600)
@@ -295,13 +295,13 @@ function Editor({ user, id }) {
     // Save pending edits first so the estimator sees them.
     clearTimeout(timer.current)
     const t = totalFor(p)
-    const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount"]
+    const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted"]
     await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, p[f]])), total: t }).eq("id", id)
     const r = await act("ai_draft", { instruction }, "")
     if (!r.error) { setAsk(""); setP((x) => ({ ...x, ai_busy: true })) }
   }
   const duplicate = async () => {
-    const keep = ["kind", "title", "subtitle", "customer_id", "customer", "site", "gc", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount"]
+    const keep = ["kind", "title", "subtitle", "customer_id", "customer", "site", "gc", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted"]
     const { data, error } = await supabase.from("proposals").insert({ ...Object.fromEntries(keep.map((k) => [k, p[k]])), source: "walkthrough", prepared_by: prepKey(user) }).select("id").single()
     if (error) setErr("Couldn't duplicate."); else go(`proposals/${data.id}`)
   }
@@ -365,7 +365,7 @@ function Editor({ user, id }) {
   const totals = useMemo(() => (p ? computeProposal({ ...p, settings: tplSettings }) : null), [p, tplSettings])
   const shownTotal = p ? (uploaded ? Math.round(Number(p.total) || 0) : totals.total) : 0
   const html = useMemo(() => p && settings ? renderProposalHTML({
-    number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc, preparedBy: p.prepared_by,
+    number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc, permitted: p.permitted, preparedBy: p.prepared_by,
     difficulty: p.difficulty, overview: clean(p.overview), scope: clean(p.scope), groups: p.groups, notes: clean(p.notes), exclusions: clean(p.exclusions),
     discount: p.discount, settings: tplSettings, date: p.sent_date || undefined, sentDate: p.sent_date, validUntil: p.valid_until,
     attachments: (p.attachments || []).filter((a) => a.customer !== false).map((a) => ({ ...a, url: attUrls[a.path] || "" })), choice: p.accepted_choice || undefined,
@@ -495,6 +495,10 @@ function Editor({ user, id }) {
                 </Field>
                 <Field label="Prepared by" half><select style={s.input} value={p.prepared_by} onChange={(e) => save({ prepared_by: e.target.value })}>{Object.entries(PREPARERS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}</select></Field>
               </Row>
+              {!uploaded && <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "4px 0 12px", fontSize: 14, cursor: "pointer" }}>
+                <input type="checkbox" checked={p.permitted !== false} onChange={(e) => save({ permitted: e.target.checked })} />
+                Permit &amp; inspection included <span style={{ color: "#888", fontSize: 12.5 }}>(uncheck to drop "Permitted" from the price box)</span>
+              </label>}
               {!uploaded && <><Field label="Difficulty (multiplies labor hours)"><select style={s.input} value={p.difficulty} onChange={(e) => save({ difficulty: Number(e.target.value) })}>{DIFFICULTY.map(([v, l]) => <option key={v} value={v}>{l} ×{v}</option>)}</select></Field>
               <Field label="Walkthrough notes" hint="Everything you saw: rooms, counts, distances, panel info, access, customer wishes. The estimator writes the proposal from this.">
                 <textarea style={{ ...s.textarea, minHeight: 150 }} value={p.walk_notes} onChange={(e) => save({ walk_notes: e.target.value })} placeholder={"e.g. Kitchen remodel. 8 new 6\" wafers on 2 dimmer zones, under-cabinet lights both runs. 2 new countertop circuits + DW/disposal + micro. Panel in garage, 200A Square D, 6 open spaces. Finished ceilings, attic access above."} />

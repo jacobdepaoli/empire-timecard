@@ -2,3 +2,6 @@
 -- groups JSON; the customer picks one when signing. The picked label is stored here and the proposal's
 -- total becomes that option's total.
 alter table public.proposals add column if not exists accepted_choice text;
+
+-- 2026-12-12: per-proposal permit flag. Unchecked = price box says "Installed, tested..." without "Permitted".
+alter table public.proposals add column if not exists permitted boolean not null default true;

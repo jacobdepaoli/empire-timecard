@@ -74,7 +74,7 @@ const settingsForTemplate = (s: any) => ({ laborRate: Number(s.labor_rate), depo
 
 function templateInput(p: any, s: any, extra: Record<string, unknown> = {}) {
   return {
-    number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc,
+    number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc, permitted: p.permitted,
     preparedBy: p.prepared_by, difficulty: p.difficulty, overview: p.overview, scope: p.scope, groups: p.groups, notes: p.notes,
     exclusions: p.exclusions, discount: p.discount, settings: p.settings || settingsForTemplate(s),
     date: p.sent_date || pacificToday(), sentDate: p.sent_date, validUntil: p.valid_until, attachments: p.__att || [], choice: p.accepted_choice || undefined, ...extra,
