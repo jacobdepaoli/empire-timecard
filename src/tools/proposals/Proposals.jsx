@@ -118,7 +118,7 @@ function List({ user }) {
         <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 40 }}>Nothing here yet.</div>
       ) : (
         <div style={{ ...s.card, padding: 0, overflow: "hidden" }}>
-          <table style={s.table}><thead><tr><th style={s.th}>Proposal</th><th style={s.th}>Customer</th><th style={s.th}>Status</th><th style={s.th}>Total</th><th style={s.th}>Updated</th></tr></thead>
+          <table className="eh-rtable" style={s.table}><thead><tr><th style={s.th}>Proposal</th><th style={s.th}>Customer</th><th style={s.th}>Status</th><th style={s.th}>Total</th><th style={s.th}>Updated</th></tr></thead>
             <tbody>{shown.map((r) => (
               <tr key={r.id} onClick={() => go(`proposals/${r.id}`)} style={{ cursor: "pointer" }}>
                 <td style={s.td}><div style={{ fontWeight: 700, color: INK }}>{r.title || "Untitled"}</div><div style={{ fontSize: 12, color: MUTED }}>{r.number}{r.source === "email" ? " · from email" : r.source === "upload" ? " · uploaded PDF" : ""}{r.job_number ? ` · Job ${r.job_number}` : ""}</div></td>
@@ -531,9 +531,9 @@ function Editor({ user, id }) {
                 </Field>
                 <Field label="Prepared by" half><select style={s.input} value={p.prepared_by} onChange={(e) => save({ prepared_by: e.target.value })}>{Object.entries(PREPARERS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}</select></Field>
               </Row>
-              {!uploaded && <label style={{ display: "flex", alignItems: "center", gap: 8, margin: "4px 0 12px", fontSize: 14, cursor: "pointer" }}>
-                <input type="checkbox" checked={p.permitted !== false} onChange={(e) => save({ permitted: e.target.checked })} />
-                Permit &amp; inspection included <span style={{ color: "#888", fontSize: 12.5 }}>(uncheck to drop "Permitted" from the price box)</span>
+              {!uploaded && <label style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: "4px 0 12px", fontSize: 14, cursor: "pointer" }}>
+                <input type="checkbox" style={{ marginTop: 3, flex: "0 0 auto" }} checked={p.permitted !== false} onChange={(e) => save({ permitted: e.target.checked })} />
+                <span style={{ minWidth: 0 }}><span style={{ fontWeight: 600 }}>Permit &amp; inspection included</span><span style={{ display: "block", color: MUTED, fontSize: 12 }}>Uncheck to drop "Permitted" from the price box.</span></span>
               </label>}
               {!uploaded && <><Field label="Difficulty (multiplies labor hours)"><select style={s.input} value={p.difficulty} onChange={(e) => save({ difficulty: Number(e.target.value) })}>{DIFFICULTY.map(([v, l]) => <option key={v} value={v}>{l} ×{v}</option>)}</select></Field>
               <Field label="Walkthrough notes" hint="Everything you saw: rooms, counts, distances, panel info, access, customer wishes. The estimator writes the proposal from this.">
@@ -620,7 +620,7 @@ function Editor({ user, id }) {
               </div>
               {groups.map((g, gi) => (
                 <div key={gi} style={{ border: `1px solid ${BORDER}`, borderRadius: 10, padding: 10, marginBottom: 10 }}>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+                  <div className="eh-grouphead" style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
                     <input style={{ ...s.input, fontWeight: 700, flex: 1 }} value={g.name} onChange={(e) => setGroups(groups.map((x, i) => i === gi ? { ...x, name: e.target.value } : x))} />
                     <select title="Included: in the price. Option 1/2/3: either/or choices, each with its own total; the customer picks one. Add-on: priced but not in any total." style={{ ...s.input, width: "auto", padding: "4px 6px", fontSize: 12, fontWeight: 700, color: totals.groups[gi]?.option ? WARN : totals.groups[gi]?.choice ? "#1d4ed8" : MUTED }}
                       value={totals.groups[gi]?.option ? "addon" : (g.choice || totals.groups[gi]?.choice || "")}
@@ -631,7 +631,7 @@ function Editor({ user, id }) {
                     {editable && <button style={{ ...s.btnGhost, color: DANGER, padding: "4px 6px" }} title="Remove group" onClick={() => window.confirm("Remove this group?") && setGroups(groups.filter((_, i) => i !== gi))}>✕</button>}
                   </div>
                   {g.lines.map((l, li) => (
-                    <div key={li} style={{ display: "grid", gridTemplateColumns: "62px 1fr 54px 70px 66px 22px", gap: 5, alignItems: "center", fontSize: 12, marginBottom: 4 }}>
+                    <div key={li} className="eh-line" style={{ display: "grid", gridTemplateColumns: "62px 1fr 54px 70px 66px 22px", gap: 5, alignItems: "center", fontSize: 12, marginBottom: 4 }}>
                       <span style={{ ...s.badge(l.type === "labor" ? "#1d4ed8" : l.type === "material" ? GD : MUTED, l.type === "labor" ? "#e8efff" : l.type === "material" ? GSOFT : PANEL), fontSize: 10, textAlign: "center" }}>{l.type}</span>
                       <input style={{ ...s.input, padding: "6px 8px", fontSize: 12 }} value={l.desc} title={l.code || l.sku || ""} onChange={(e) => setLine(gi, li, { desc: e.target.value })} />
                       <input style={{ ...s.input, padding: "6px 6px", fontSize: 12 }} type="number" step="any" value={l.qty} title={l.unit || "qty"} onChange={(e) => setLine(gi, li, { qty: e.target.value === "" ? "" : Number(e.target.value) })} />

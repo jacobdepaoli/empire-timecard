@@ -147,7 +147,32 @@ export const css = `
     .tc-navitem span { font-size: 10px !important; max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tc-main { margin-left: 0 !important; padding: calc(16px + env(safe-area-inset-top)) 14px 100px !important; }
     table { display: block !important; overflow-x: auto !important; white-space: nowrap !important; }
-    input, select, textarea { font-size: 16px !important; }
+    select { max-width: 100%; }
+    .tc-main { min-width: 0 !important; max-width: 100vw; }
+    .tc-navitem { min-width: 54px !important; padding: 6px 4px !important; }
+    .tc-navitem span { max-width: 54px; }
+    /* Proposals list: rows become compact cards */
+    table.eh-rtable { display: block !important; white-space: normal !important; overflow: visible !important; }
+    table.eh-rtable thead { display: none !important; }
+    table.eh-rtable tbody { display: block !important; }
+    table.eh-rtable tr { display: grid !important; grid-template-columns: minmax(0,1fr) auto; gap: 3px 10px; padding: 11px 14px; border-bottom: 1px solid var(--bg, #eee); }
+    table.eh-rtable td { display: block !important; padding: 0 !important; border: 0 !important; font-size: 12.5px !important; min-width: 0; }
+    table.eh-rtable td:nth-child(1) { grid-column: 1 / -1; font-size: 13.5px !important; }
+    table.eh-rtable td:nth-child(2) { grid-column: 1; grid-row: 2; color: var(--muted, #666); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    table.eh-rtable td:nth-child(4) { grid-column: 2; grid-row: 2; text-align: right; font-weight: 800; }
+    table.eh-rtable td:nth-child(3) { grid-column: 1; grid-row: 3; }
+    table.eh-rtable td:nth-child(5) { grid-column: 2; grid-row: 3; text-align: right; font-size: 11.5px !important; color: var(--muted, #888); }
+    /* Proposal pricing: description gets its own row, numbers underneath */
+    .eh-line { grid-template-columns: 52px minmax(0,1fr) minmax(0,1fr) auto 20px !important; }
+    .eh-line > :nth-child(2) { grid-column: 2 / -1; grid-row: 1; }
+    .eh-line > :nth-child(3) { grid-column: 2; }
+    .eh-grouphead { flex-wrap: wrap; }
+    .eh-grouphead > input:first-child { flex: 1 1 100% !important; }
+    .eh-grouphead > select { flex: 1 1 auto; }
+    /* Grid items may shrink to the screen (long one-line text can't push the page wider) */
+    .tc-main div[style*="display: grid"] > * { min-width: 0; }
+    .eh-logtitle { flex: 1 1 100% !important; }
+    .eh-logtimes { gap: 8px !important; font-size: 12.5px !important; flex: 1 1 auto; }
   }
   .eh-noscrollbar { scrollbar-width: none; }
   .eh-noscrollbar::-webkit-scrollbar { display: none; }
@@ -155,6 +180,13 @@ export const css = `
     .eh-overlay { padding: calc(10px + env(safe-area-inset-top)) 8px calc(24px + env(safe-area-inset-bottom)) !important; }
     .eh-modal { padding: 20px 18px !important; border-radius: 16px !important; }
     .eh-modal-title { font-size: 17px !important; }
+    /* Home: compact 3-across app grid on phones */
+    .eh-tiles { grid-template-columns: repeat(3, minmax(0,1fr)) !important; gap: 8px !important; }
+    .eh-tile { min-height: 0 !important; padding: 12px 6px 10px !important; align-items: center; text-align: center; gap: 7px !important; border-radius: 14px !important; }
+    .eh-tiledesc { display: none !important; }
+    .eh-tilename { font-size: 12px !important; letter-spacing: -.25px; line-height: 1.2; overflow-wrap: normal; white-space: nowrap; }
+    .eh-tile > div:nth-child(2) { width: 100%; }
+    .eh-tilebadge { top: 6px !important; right: 6px !important; min-width: 19px !important; height: 19px !important; font-size: 10.5px !important; }
   }
 
   /* ════════════════════════════════════════════════════════════
@@ -263,14 +295,14 @@ export const s = {
 
   // Page chrome
   pageHeader: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, marginBottom: 26, flexWrap: "wrap" },
-  pageTitle: { fontSize: "clamp(23px,3.4vw,32px)", fontWeight: 800, letterSpacing: "-.8px", color: INK },
+  pageTitle: { fontSize: "clamp(20px,3.4vw,32px)", fontWeight: 800, letterSpacing: "-.8px", color: INK },
   pageSub: { fontSize: 13, color: MUTED, marginTop: 4 },
 
   card: { background: SURFACE, border: `1px solid ${BORDER}`, borderRadius: 16, padding: "20px 22px", marginBottom: 16, boxShadow: shadow },
-  grid4: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 14 },
-  grid2: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14 },
+  grid4: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 150px), 1fr))", gap: 14 },
+  grid2: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))", gap: 14 },
   statCard: { background: SURFACE, border: `1px solid ${BORDER}`, borderRadius: 16, padding: "18px 20px", boxShadow: shadow },
-  statVal: { fontSize: 30, fontWeight: 700, letterSpacing: "-1px", color: GD },
+  statVal: { fontSize: "clamp(22px,5.5vw,30px)", fontWeight: 700, letterSpacing: "-1px", color: GD },
   statLabel: { fontSize: 12, color: MUTED, marginTop: 4, fontWeight: 600 },
 
   // Clock

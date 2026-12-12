@@ -68,14 +68,14 @@ export default function EmployeeAdmin({ emp, me }) {
       {msg && <div style={s.alert(msg.type)}>{msg.text}</div>}
 
       <div style={{ fontWeight: 800, color: INK, marginBottom: 8 }}>Pay</div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 150px), 1fr))", gap: 12, marginBottom: 16 }}>
         <div><L>{p.pay_type === "salary" ? "Salary ($/yr)" : "Rate ($/hr)"}</L><input type="number" step="0.01" style={s.input} value={p.pay_rate ?? ""} onChange={(e) => set("pay_rate", e.target.value)} placeholder="0.00" /></div>
         <div><L>Type</L><select style={s.input} value={p.pay_type || "hourly"} onChange={(e) => set("pay_type", e.target.value)}><option value="hourly">Hourly</option><option value="salary">Salary</option></select></div>
         <div><L>Effective</L><input type="date" style={s.input} value={p.pay_effective || ""} onChange={(e) => set("pay_effective", e.target.value)} /></div>
       </div>
 
       <div style={{ fontWeight: 800, color: INK, marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>Reviews {due !== null && <span style={s.badge(due < 0 ? DANGER : WARN, due < 0 ? "#fdecea" : "#fdf3e3")}>{due < 0 ? `Overdue ${-due} day${due === -1 ? "" : "s"}` : due === 0 ? "Due today" : `Due in ${due} day${due === 1 ? "" : "s"}`}</span>}</div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 6 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 150px), 1fr))", gap: 12, marginBottom: 6 }}>
         <div><L>Every</L><select style={s.input} value={p.review_every_months || ""} onChange={(e) => { set("review_every_months", e.target.value); if (p.last_review && e.target.value) set("next_review", addMonths(p.last_review, e.target.value)) }}>
           <option value="">Not scheduled</option>{[1, 3, 6, 12].map((m) => <option key={m} value={m}>{m === 12 ? "Year" : `${m} month${m > 1 ? "s" : ""}`}</option>)}</select></div>
         <div><L>Last review</L><input type="date" style={s.input} value={p.last_review || ""} onChange={(e) => { set("last_review", e.target.value); if (p.review_every_months) set("next_review", addMonths(e.target.value, p.review_every_months)) }} /></div>
@@ -95,7 +95,7 @@ export default function EmployeeAdmin({ emp, me }) {
       </div>
       {add && (
         <div style={{ background: PANEL, borderRadius: 12, padding: 12, marginBottom: 12 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginBottom: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 150px), 1fr))", gap: 10, marginBottom: 10 }}>
             <div><L>Kind</L><select style={s.input} value={add.kind} onChange={(e) => setAdd({ ...add, kind: e.target.value })}>{Object.entries(RECORD_KINDS).filter(([k]) => k !== "pay_change").map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></div>
             <div><L>Date</L><input type="date" style={s.input} value={add.happened_on} onChange={(e) => setAdd({ ...add, happened_on: e.target.value })} /></div>
             <div><L>Follow up (optional)</L><input type="date" style={s.input} value={add.follow_up} onChange={(e) => setAdd({ ...add, follow_up: e.target.value })} /></div>

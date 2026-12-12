@@ -384,7 +384,7 @@ function TMFormModal({ user, fromClockOut, log, onClose, onSaved }) {
 
         <SectionTitle>Site Photos</SectionTitle>
         {f.photos.length > 0 && (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(120px,1fr))", gap: 8, marginBottom: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(min(100%, 120px),1fr))", gap: 8, marginBottom: 10 }}>
             {f.photos.map((ph, i) => (
               <div key={i} style={{ position: "relative", border: `1px solid ${BORDER}`, borderRadius: 8, overflow: "hidden", background: PANEL }}>
                 <img src={ph.src} alt="" style={{ width: "100%", height: 90, objectFit: "cover", display: "block" }} />
@@ -569,7 +569,7 @@ function TMSheets({ user }) {
           <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 18px", display: "flex", alignItems: "center", gap: 6 }} onClick={() => setCreate(true)}><Icon name="plus" size={15} color="#fff" /> New T&amp;M</button>
         </div>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))", gap: 14 }}>
         {sheets.map((t) => (
           <div key={t.id} className="lift" onClick={() => setView(t)} style={{ ...s.card, marginBottom: 0, cursor: "pointer" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 10 }}>
@@ -711,7 +711,7 @@ function Customers({ user }) {
         {user.is_admin && <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 18px", display: "flex", alignItems: "center", gap: 6 }} onClick={() => setEdit({})}><Icon name="plus" size={15} color="#fff" /> Add Customer</button>}
       </div>
       <input style={{ ...s.input, marginBottom: 18, maxWidth: 320 }} placeholder="Search customers…" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 260px), 1fr))", gap: 14 }}>
         {filtered.map((c) => (
           <div key={c.id} className="lift" onClick={() => setEdit({ ...c })} style={{ ...s.card, marginBottom: 0, cursor: "pointer", display: "flex", gap: 14, alignItems: "center" }}>
             <Avatar name={c.company || c.name} size={52} />
@@ -848,7 +848,7 @@ function TimeLogs({ user }) {
       <div style={{ display: "grid", gap: 10 }}>
         {logs.map((l) => (
           <div key={l.id} style={{ ...s.card, marginBottom: 0, padding: "14px 16px", borderLeft: `3px solid ${l.clock_out ? (l.entry_source && l.entry_source !== "clock" ? WARN : BORDER) : G}`, display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-            <div style={{ flex: "1 1 180px", minWidth: 0 }}>
+            <div className="eh-logtitle" style={{ flex: "1 1 180px", minWidth: 0 }}>
               <div style={{ fontWeight: 700, color: INK, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{l.job_name}</div>
               <div style={{ fontSize: 12, color: MUTED, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{user.is_admin ? `${l.employee_name} · ` : ""}{l.customer_name ? `${l.customer_name} · ` : ""}{fmtDate(l.clock_in)}</div>
               {(entrySourceLabel(l.entry_source) || l.edited_by_name) && (
@@ -858,7 +858,7 @@ function TimeLogs({ user }) {
                 </div>
               )}
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 13 }}>
+            <div className="eh-logtimes" style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 13 }}>
               <div style={{ textAlign: "center" }}><div style={{ color: INK }}>{fmtTime(l.clock_in)}</div><div style={{ fontSize: 9, color: FAINT, fontFamily: "'DM Sans',sans-serif", letterSpacing: ".5px" }}>IN</div></div>
               <span style={{ color: FAINT }}>→</span>
               <div style={{ textAlign: "center", minWidth: 52 }}>{l.clock_out ? <><div style={{ color: INK }}>{fmtTime(l.clock_out)}</div><div style={{ fontSize: 9, color: FAINT, fontFamily: "'DM Sans',sans-serif", letterSpacing: ".5px" }}>OUT</div></> : <span style={s.badge(GD, GSOFT)}>Active</span>}</div>
@@ -1133,7 +1133,7 @@ function Employees({ me }) {
         {me?.is_super && <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 18px", display: "flex", alignItems: "center", gap: 6 }} onClick={() => setEdit({ role: "Apprentice" })}><Icon name="plus" size={15} color="#fff" /> Add Member</button>}
       </div>
       <input style={{ ...s.input, maxWidth: 300, marginBottom: 18 }} placeholder="Search team…" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 260px), 1fr))", gap: 14 }}>
         {filtered.map((e) => (
           <div key={e.id} className="lift" onClick={() => setEdit({ ...e })} style={{ ...s.card, marginBottom: 0, cursor: "pointer", display: "flex", gap: 14, alignItems: "center", opacity: e.active ? 1 : 0.6 }}>
             <Avatar name={e.name} src={e.photo_url} size={56} />

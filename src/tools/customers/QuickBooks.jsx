@@ -134,7 +134,7 @@ function ImportPane({ list, onDone }) {
       {rows && det && <>
         <details style={{ marginBottom: 12 }}>
           <summary style={{ cursor: "pointer", fontSize: 13, fontWeight: 700, color: INK }}>Columns read from {file?.name} ({recs.length} {kind === "vendor" ? "vendors" : "customers"}). Fix one if it's wrong.</summary>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 8, marginTop: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 230px), 1fr))", gap: 8, marginTop: 10 }}>
             {Object.keys(FIELD_LABELS).map((f) => (
               <label key={f} style={{ fontSize: 12, color: MUTED }}>{FIELD_LABELS[f]}
                 <select style={{ ...s.input, padding: "5px 8px", fontSize: 12, marginTop: 2 }} value={det.map[f] ?? ""} onChange={(e) => setCol(f, e.target.value)}>

@@ -228,7 +228,7 @@ export default function QboImport({ user, emps, onlyEmp = null, onClose, onDone 
 
         {rows && <>
           <div style={{ fontWeight: 800, color: INK, fontSize: 13, margin: "6px 0" }}>Columns <span style={{ color: FAINT, fontWeight: 600 }}>(found automatically; change if something's off)</span></div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 8, marginBottom: 6 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 200px), 1fr))", gap: 8, marginBottom: 6 }}>
             {FIELDS.map(([k, label]) => <div key={k}><div style={{ fontSize: 11, fontWeight: 800, color: MUTED, textTransform: "uppercase", letterSpacing: ".5px", marginBottom: 3 }}>{label}{k === "date" || k === "hours" ? " *" : ""}</div>{sel(k)}</div>)}
           </div>
           <div style={{ fontSize: 12, color: FAINT, marginBottom: 12 }}>Header row: <select style={{ fontSize: 12 }} value={headerIdx} onChange={(e) => { const h = Number(e.target.value); setHeaderIdx(h); setMap(guess(rows[h] || [])) }}>{rows.slice(0, 15).map((r, i) => <option key={i} value={i}>Row {i + 1}: {r.filter(Boolean).slice(0, 4).join(" · ").slice(0, 60)}</option>)}</select></div>

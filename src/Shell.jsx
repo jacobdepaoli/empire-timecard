@@ -200,18 +200,18 @@ export function Home({ user, onLogout }) {
         <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
           <button onClick={() => go("settings/home")} style={{ ...s.btnGhost, padding: "4px 8px", fontSize: 12.5, display: "flex", alignItems: "center", gap: 5, color: wall ? "#fff" : MUTED, textShadow: wall ? "0 1px 3px rgba(0,0,0,.7)" : "none" }}><Icon name="edit" size={13} color={wall ? "#fff" : MUTED} /> Customize</button>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(46%, 230px), 1fr))", gap: 12, ...glassVars(layout) }}>
+        <div className="eh-tiles" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(46%, 230px), 1fr))", gap: 12, ...glassVars(layout) }}>
           {mine.map((t) => {
             const b = badges[t.id]
             return (
-              <div key={t.id} className={`lift${layout.tile === "glass" ? " glasscard" : ""}`} onClick={() => go(t.id)} style={{ ...s.card, marginBottom: 0, cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", gap: 10, minHeight: 132, padding: "clamp(14px,3vw,20px)" }}>
+              <div key={t.id} className={`lift eh-tile${layout.tile === "glass" ? " glasscard" : ""}`} onClick={() => go(t.id)} style={{ ...s.card, marginBottom: 0, cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", gap: 10, minHeight: 132, padding: "clamp(14px,3vw,20px)" }}>
                 <div className={`tile3d ${layout.tile && layout.tile !== "3d" ? layout.tile : ""}`} style={tileVars(t, layout)}><Icon name={t.icon} size={23} color={tileIconColor(t, layout)} /></div>
                 <div>
-                  <div style={{ fontWeight: 800, fontSize: 17, color: INK, ...tileText(layout)?.title }}>{tileName(t, layout)}</div>
-                  <div style={{ fontSize: 13, color: MUTED, marginTop: 3, lineHeight: 1.4, ...tileText(layout)?.desc }}>{tileDesc(t, layout)}</div>
+                  <div className="eh-tilename" style={{ fontWeight: 800, fontSize: 17, color: INK, ...tileText(layout)?.title }}>{tileName(t, layout)}</div>
+                  <div className="eh-tiledesc" style={{ fontSize: 13, color: MUTED, marginTop: 3, lineHeight: 1.4, ...tileText(layout)?.desc }}>{tileDesc(t, layout)}</div>
                 </div>
                 {b?.status ? <div style={{ fontSize: 12, fontWeight: 700, color: GD, display: "flex", alignItems: "center", gap: 6 }}><span style={{ width: 8, height: 8, borderRadius: 9, background: G, animation: "pulse 2s infinite" }} />{b.status}{b.since ? ` · ${duration(b.since)}` : ""}</div> : null}
-                {b?.count > 0 && <span style={{ position: "absolute", top: 16, right: 16, background: G, color: "#fff", fontWeight: 800, fontSize: 12, minWidth: 24, height: 24, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 7px" }}>{b.count}</span>}
+                {b?.count > 0 && <span className="eh-tilebadge" style={{ position: "absolute", top: 16, right: 16, background: G, color: "#fff", fontWeight: 800, fontSize: 12, minWidth: 24, height: 24, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 7px" }}>{b.count}</span>}
               </div>
             )
           })}

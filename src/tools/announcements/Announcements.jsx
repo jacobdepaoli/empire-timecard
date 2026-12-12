@@ -151,7 +151,7 @@ function AnnouncementCard({ a, user, crew, reads, commentCount, onConfirm, onEdi
       </div>
 
       {showReads && (
-        <div style={{ padding: "12px 20px 16px", borderTop: `1px solid ${BG}`, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px,1fr))", gap: 14 }}>
+        <div style={{ padding: "12px 20px 16px", borderTop: `1px solid ${BG}`, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px),1fr))", gap: 14 }}>
           <div>
             <div style={{ ...s.label, color: GD }}>Confirmed ({seen.length})</div>
             {seen.map((c) => { const r = reads.find((x) => x.employee_id === c.id); return <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 0", fontSize: 13 }}><Avatar name={c.name} src={c.photo_url} size={24} /><span style={{ flex: 1 }}>{c.name}</span><span style={{ fontSize: 11, color: FAINT }}>{fmtDateTime(r.read_at)}</span></div> })}

@@ -58,11 +58,11 @@ export default function Crew({ user }) {
         </div>
       )}
       <input style={{ ...s.input, maxWidth: 320, marginBottom: 18 }} placeholder="Search the crew…" value={q} onChange={(e) => setQ(e.target.value)} />
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 240px), 1fr))", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(46%, 240px), 1fr))", gap: 12 }}>
         {shown.map((c) => (
-          <div key={c.id} className="lift" onClick={() => setView(c)} style={{ ...s.card, marginBottom: 0, cursor: "pointer", textAlign: "center", padding: "22px 18px" }}>
-            <div style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}><Avatar name={c.name} src={c.photo_url} size={84} /></div>
-            <div style={{ fontWeight: 800, fontSize: 17, color: INK }}>{c.name}</div>
+          <div key={c.id} className="lift" onClick={() => setView(c)} style={{ ...s.card, marginBottom: 0, cursor: "pointer", textAlign: "center", padding: "16px 10px" }}>
+            <div style={{ display: "flex", justifyContent: "center", marginBottom: 10 }}><Avatar name={c.name} src={c.photo_url} size={60} /></div>
+            <div style={{ fontWeight: 800, fontSize: 14.5, color: INK, lineHeight: 1.25 }}>{c.name}</div>
             {c.nickname && <div style={{ fontSize: 13, color: GD, fontWeight: 700 }}>&ldquo;{c.nickname}&rdquo;</div>}
             <div style={{ fontSize: 12.5, color: MUTED, marginTop: 4, lineHeight: 1.35 }}>{c.role}</div>
             {c.hire_date && <div style={{ fontSize: 11.5, color: FAINT, marginTop: 6 }}>{tenure(c.hire_date)}</div>}
@@ -162,7 +162,7 @@ export function MyProfile({ user, setUser }) {
 
       <div style={s.card}>
         <div style={{ fontWeight: 800, color: INK, marginBottom: 14 }}>About you</div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px,1fr))", gap: "0 14px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px),1fr))", gap: "0 14px" }}>
           {field("name", "Full name")}
           {field("nickname", "Nickname (optional)", "What the crew calls you")}
           {field("hometown", "Hometown", "e.g. Fernley, NV")}
@@ -174,7 +174,7 @@ export function MyProfile({ user, setUser }) {
 
       <div style={s.card}>
         <div style={{ fontWeight: 800, color: INK, marginBottom: 14 }}>Birthday & contact</div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px,1fr))", gap: "0 14px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px),1fr))", gap: "0 14px" }}>
           <div style={s.field}><label style={s.label}>Birthday</label><input type="date" style={s.input} value={f.birthday || ""} onChange={(e) => set("birthday", e.target.value)} /></div>
           {field("phone", "Phone", "(775) 555-0000", "tel")}
         </div>
@@ -184,7 +184,7 @@ export function MyProfile({ user, setUser }) {
 
       <div style={s.card}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}><Icon name="lock" size={16} color={GD} /><span style={{ fontWeight: 800, color: INK }}>Change password</span></div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px,1fr))", gap: "0 14px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px),1fr))", gap: "0 14px" }}>
           <div style={s.field}><label style={s.label}>New password</label><input style={s.input} type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder="Leave blank to keep" autoComplete="new-password" /></div>
           <div style={s.field}><label style={s.label}>Confirm</label><input style={s.input} type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} placeholder="Re-enter" autoComplete="new-password" /></div>
         </div>

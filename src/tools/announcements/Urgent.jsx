@@ -115,7 +115,7 @@ export function UrgentAdmin({ user }) {
               <button style={{ ...s.btnGhost, padding: 4, color: DANGER }} title="Delete" onClick={() => del(a)}><Icon name="trash" size={14} /></button>
             </div>
             {open === a.id && (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 6, marginTop: 10 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))", gap: 6, marginTop: 10 }}>
                 {[...waiting, ...done].map((e) => { const k = acks.find((x) => x.alert_id === a.id && x.employee_id === e.id); return (
                   <div key={e.id} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, padding: "5px 8px", borderRadius: 8, background: k ? GSOFT : "#fdecea" }}>
                     <Avatar name={e.name} src={e.photo_url} size={22} /><span style={{ flex: 1, fontWeight: 600, color: INK }}>{e.name}</span><span style={{ fontSize: 11.5, color: k ? GD : "#C0392B", fontWeight: 700 }}>{k ? `✓ ${nice(k.acked_at)} ${new Date(k.acked_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Not yet"}</span>
@@ -160,7 +160,7 @@ function UrgentComposer({ a, user, emps, onClose, onSaved }) {
         <div style={s.field}><label style={s.label}>Message</label><textarea style={{ ...s.textarea, minHeight: 110 }} value={f.body} onChange={(e) => set("body", e.target.value)} placeholder="What happened, what they need to do, who to call." /></div>
         <div style={s.field}><label style={s.label}>Send to</label>
           <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>{[["all", "Everyone"], ["people", "Choose people"]].map(([k, l]) => <button key={k} onClick={() => set("audience", k)} style={{ border: `2px solid ${f.audience === k ? "#C0392B" : BORDER}`, background: f.audience === k ? "#fdecea" : SURFACE, color: f.audience === k ? "#C0392B" : TEXT, borderRadius: 10, padding: "8px 14px", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>{l}</button>)}</div>
-          {f.audience === "people" && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 6 }}>
+          {f.audience === "people" && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 180px), 1fr))", gap: 6 }}>
             {emps.filter((e) => e.id !== user.id).map((e) => <label key={e.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", borderRadius: 8, background: f.people.includes(e.id) ? "#fdecea" : PANEL, fontSize: 13, fontWeight: 600, cursor: "pointer" }}><input type="checkbox" checked={f.people.includes(e.id)} onChange={() => toggle(e.id)} /><Avatar name={e.name} src={e.photo_url} size={20} />{e.name}</label>)}
           </div>}
         </div>

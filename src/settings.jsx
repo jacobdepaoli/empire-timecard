@@ -206,7 +206,7 @@ function HomeLayout({ user, saveMe, flash }) {
   return (
     <Section icon="grid" title="Home screen" sub="Arrange your tiles, rename them, and pick colors and a font. Only you see this.">
       <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", color: MUTED, marginBottom: 6 }}>Tile style</div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(78px, 1fr))", gap: 8, marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 78px), 1fr))", gap: 8, marginBottom: 16 }}>
         {TILE_STYLES.map(([k, l]) => (
           <button key={k} onClick={() => save({ tile: k })} style={{ border: `2px solid ${style === k ? G : BORDER}`, background: style === k ? GSOFT : SURFACE, borderRadius: 12, padding: "10px 4px", display: "flex", flexDirection: "column", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: style === k ? GD : TEXT }}>
             <span className={`tile3d ${k !== "3d" ? k : ""}`} style={{ width: 38, height: 38, borderRadius: 11 }}><Icon name="bolt" size={18} color={k === "light" ? "#2E7D32" : k === "green" || k === "glass" ? "#FFFFFF" : "#6CC36C"} /></span>{l}
@@ -236,7 +236,7 @@ function HomeLayout({ user, saveMe, flash }) {
       )}
 
       <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", color: MUTED, marginBottom: 6 }}>Font (whole app)</div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8, marginBottom: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 150px), 1fr))", gap: 8, marginBottom: 16 }}>
         {Object.entries(FONTS).map(([k, f]) => {
           const on = (layout.font || "inter") === k
           return <button key={k} onClick={() => { applyFont(k); save({ font: k }) }} style={{ border: `2px solid ${on ? G : BORDER}`, background: on ? GSOFT : SURFACE, borderRadius: 12, padding: "10px 12px", textAlign: "left", color: on ? GD : TEXT, fontFamily: f.css }}>

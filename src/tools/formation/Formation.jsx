@@ -229,7 +229,7 @@ function Section({ title, children }) {
     </div>
   )
 }
-const two = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "0 12px" }
+const two = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))", gap: "0 12px" }
 
 function ItemModal({ it, user, team, categories, docs, onClose, onSaved, onUpload, onDoneChecked }) {
   const isNew = !it.id
