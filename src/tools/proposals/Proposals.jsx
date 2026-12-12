@@ -356,6 +356,21 @@ function Editor({ user, id }) {
     supabase.storage.from("proposals").createSignedUrls(paths, 3600).then(({ data }) => setAttUrls(Object.fromEntries((data || []).filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]))))
   }, [attKey])
   const sizeText = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`
+  // Export PDF: saves pending edits, then the server renders the same PDF the customer gets.
+  // The tab opens first (on the click) so Safari doesn't block it as a popup.
+  const exportPdf = async () => {
+    const w = window.open("about:blank", "_blank")
+    clearTimeout(timer.current); setBusy("export_pdf"); setErr("")
+    if (editable && !uploaded) {
+      const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted"]
+      await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, p[f]])), total: totalFor(p) }).eq("id", id)
+      setSaving(false)
+    }
+    const r = await callProposals({ action: "export_pdf", id })
+    setBusy("")
+    if (r.error || !r.url) { if (w) w.close(); return setErr(r.error || "Couldn't make the PDF.") }
+    if (w) w.location.href = r.url; else window.location.href = r.url
+  }
   const openPdf = async (path) => {
     const { data } = await supabase.storage.from("proposals").createSignedUrl(path, 300)
     if (data?.signedUrl) window.open(data.signedUrl, "_blank"); else setErr("Couldn't open that file.")
@@ -414,6 +429,7 @@ function Editor({ user, id }) {
           {editable && <span style={{ fontSize: 12, color: FAINT }}>{saving ? "Saving…" : "Saved"}</span>}
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {(uploaded ? !!p.upload_path : (p.groups || []).length > 0) && <button style={s.btnSecondary} disabled={!!busy || p.ai_busy} onClick={exportPdf} title="Download this proposal as a PDF">{busy === "export_pdf" ? "Making PDF…" : "Export PDF"}</button>}
           {p.sent_pdf_path && <button style={s.btnSecondary} onClick={() => openPdf(p.sent_pdf_path)}>Sent PDF</button>}
           {p.signed_pdf_path && <button style={s.btnSecondary} onClick={() => openPdf(p.signed_pdf_path)}>Accepted PDF</button>}
           {["sent", "viewed"].includes(p.status) && <button style={s.btnSecondary} disabled={!!busy} onClick={() => act("resend", {}, `Emailed again to ${c.email}.`)}>Resend</button>}

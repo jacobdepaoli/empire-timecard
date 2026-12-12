@@ -586,6 +586,28 @@ async function staffAction(me: any, s: any, b: any) {
       try { await sendProposal(p, me); return json({ ok: true, sent: true }) }
       catch (e) { await db.from("proposals").update({ last_error: (e as Error).message }).eq("id", id); return json({ error: (e as Error).message }, 500) }
     }
+    case "export_pdf": {
+      // Download a PDF at any stage. Accepted → the signed copy; uploaded → the file as uploaded;
+      // otherwise rendered now from the current lines, exactly like the emailed PDF (no email sent).
+      try {
+        let pdf: Uint8Array, name = fileName(p, false)
+        if (p.signed_pdf_path) { pdf = await download(p.signed_pdf_path); name = fileName(p, true) }
+        else if (p.upload_path) pdf = await download(p.upload_path)
+        else if (p.sent_pdf_path && !["draft", "review"].includes(p.status)) pdf = await download(p.sent_pdf_path)
+        else {
+          if (!(p.groups || []).length) return json({ error: "Add pricing before exporting a PDF." }, 400)
+          const today = pacificToday()
+          const row = { ...p, settings: p.settings || settingsForTemplate(s), valid_until: p.valid_until || addDaysISO(today, s.valid_days), __att: await attachList(p, 60 * 60) }
+          pdf = await renderPdf(renderProposalHTML(templateInput(row, s), proposalAssets(SITE, await signatures())))
+          if (["draft", "review"].includes(p.status)) name = name.replace(/\.pdf$/, " (draft).pdf")
+        }
+        const path = `${p.id}/export.pdf`
+        await upload(path, pdf, "application/pdf")
+        const { data } = await db.storage.from("proposals").createSignedUrl(path, 600, { download: name })
+        if (!data?.signedUrl) return json({ error: "Couldn't create the download link." }, 500)
+        return json({ url: data.signedUrl, name })
+      } catch (e) { return json({ error: (e as Error).message }, 500) }
+    }
     case "resend": {
       if (!["sent", "viewed"].includes(p.status)) return json({ error: "Only sent proposals can be resent." }, 400)
       try {
