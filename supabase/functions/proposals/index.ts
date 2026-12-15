@@ -70,13 +70,14 @@ async function caller(req: Request) {
   return me?.active ? me : null
 }
 const canPropose = (me: any, s: any) => me.is_super || (s.users || []).map((u: string) => u.toLowerCase()).includes(String(me.email).toLowerCase())
-const settingsForTemplate = (s: any) => ({ laborRate: Number(s.labor_rate), depotMarkup: Number(s.depot_markup), costMarkup: Number(s.cost_markup), validDays: s.valid_days, paymentTerms: s.payment_terms, ...(s.payment_terms_commercial ? { paymentTermsCommercial: s.payment_terms_commercial } : {}), warranty: s.warranty })
+// p (optional) is the proposal: its own labor_rate, when set, overrides the default.
+const settingsForTemplate = (s: any, p: any = null) => ({ laborRate: Number(p?.labor_rate) > 0 ? Number(p.labor_rate) : Number(s.labor_rate), depotMarkup: Number(s.depot_markup), costMarkup: Number(s.cost_markup), validDays: s.valid_days, paymentTerms: s.payment_terms, ...(s.payment_terms_commercial ? { paymentTermsCommercial: s.payment_terms_commercial } : {}), warranty: s.warranty })
 
 function templateInput(p: any, s: any, extra: Record<string, unknown> = {}) {
   return {
     number: p.number, kind: p.kind, title: p.title, subtitle: p.subtitle, customer: p.customer, site: p.site, gc: p.gc, permitted: p.permitted,
     preparedBy: p.prepared_by, difficulty: p.difficulty, overview: p.overview, scope: p.scope, groups: p.groups, notes: p.notes,
-    exclusions: p.exclusions, discount: p.discount, settings: p.settings || settingsForTemplate(s),
+    exclusions: p.exclusions, discount: p.discount, settings: p.settings || settingsForTemplate(s, p),
     date: p.sent_date || pacificToday(), sentDate: p.sent_date, validUntil: p.valid_until, attachments: p.__att || [], choice: p.accepted_choice || undefined, ...extra,
   }
 }
@@ -394,7 +395,7 @@ async function runDraft(id: string, me: any, instruction: string, opts: { autoSu
       overview: out.overview || [], scope: out.scope || [], groups, notes: out.notes || [], exclusions: out.exclusions || [],
       assumptions: out.assumptions || [], questions: out.questions || [],
     }
-    const total = computeProposal({ ...next, settings: settingsForTemplate(s) }).total
+    const total = computeProposal({ ...next, settings: settingsForTemplate(s, p) }).total
     // If a revision renamed or removed the group an attachment was filed under, file it again.
     const names = new Set(groups.map((g: any) => g.name))
     const { data: curAtt } = await db.from("proposals").select("attachments").eq("id", id).single()
@@ -433,7 +434,7 @@ async function sendProposal(p: any, me: any) {
   const s = await loadSettings()
   const sigs = await signatures()
   const sentDate = pacificToday()
-  const settings = settingsForTemplate(s)
+  const settings = settingsForTemplate(s, p)
   const row = { ...p, sent_date: sentDate, valid_until: addDaysISO(sentDate, s.valid_days), settings, token: p.token || randomToken(), __att: await attachList(p, 60 * 60) }
   // Uploaded proposals go out exactly as uploaded, at the total typed in the hub.
   const total = p.upload_path ? Math.round(Number(p.total) || 0) : computeProposal({ ...templateInput(row, s) }).total
@@ -597,7 +598,7 @@ async function staffAction(me: any, s: any, b: any) {
         else {
           if (!(p.groups || []).length) return json({ error: "Add pricing before exporting a PDF." }, 400)
           const today = pacificToday()
-          const row = { ...p, settings: p.settings || settingsForTemplate(s), valid_until: p.valid_until || addDaysISO(today, s.valid_days), __att: await attachList(p, 60 * 60) }
+          const row = { ...p, settings: p.settings || settingsForTemplate(s, p), valid_until: p.valid_until || addDaysISO(today, s.valid_days), __att: await attachList(p, 60 * 60) }
           pdf = await renderPdf(renderProposalHTML(templateInput(row, s), proposalAssets(SITE, await signatures())))
           if (["draft", "review"].includes(p.status)) name = name.replace(/\.pdf$/, " (draft).pdf")
         }

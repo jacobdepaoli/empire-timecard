@@ -5,3 +5,6 @@ alter table public.proposals add column if not exists accepted_choice text;
 
 -- 2026-12-12: per-proposal permit flag. Unchecked = price box says "Installed, tested..." without "Permitted".
 alter table public.proposals add column if not exists permitted boolean not null default true;
+
+-- Per-proposal labor rate ($/hr). Null uses proposal_settings.labor_rate.
+alter table public.proposals add column if not exists labor_rate numeric check (labor_rate is null or labor_rate > 0);

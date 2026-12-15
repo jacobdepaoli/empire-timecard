@@ -34,6 +34,8 @@ const Status = ({ p }) => {
 }
 const fmt = (iso) => (iso ? new Date(iso).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "")
 const prepKey = (user) => (String(user?.email || "").split("@")[0] || "jacob").toLowerCase()
+// A proposal can override the default labor rate (proposals.labor_rate; blank uses Settings).
+const withRate = (st, x) => (st && x && Number(x.labor_rate) > 0 ? { ...st, laborRate: Number(x.labor_rate) } : st)
 const settingsFromRow = (r) => r && ({ laborRate: Number(r.labor_rate), depotMarkup: Number(r.depot_markup), costMarkup: Number(r.cost_markup), validDays: r.valid_days, paymentTerms: r.payment_terms, ...(r.payment_terms_commercial ? { paymentTermsCommercial: r.payment_terms_commercial } : {}), warranty: r.warranty })
 
 function useSigs() {
@@ -271,13 +273,13 @@ function Editor({ user, id }) {
   const editable = p && ["draft", "review"].includes(p.status) && !p.ai_busy
   const uploaded = !!p && (p.source === "upload" || !!p.upload_path)
   // Uploaded proposals carry a typed total; everything else is priced from its lines.
-  const totalFor = (x) => (x.source === "upload" || x.upload_path) ? Math.round(Number(x.total) || 0) : computeProposal({ ...x, settings: settingsFromRow(settings) }).total
+  const totalFor = (x) => (x.source === "upload" || x.upload_path) ? Math.round(Number(x.total) || 0) : computeProposal({ ...x, settings: withRate(settingsFromRow(settings), x) }).total
   const save = (patch) => setP((cur) => {
     const next = { ...cur, ...patch }
     clearTimeout(timer.current); setSaving(true)
     timer.current = setTimeout(async () => {
       const t = totalFor(next)
-      const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted"]
+      const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted", "labor_rate"]
       const { error } = await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, next[f]])), total: t }).eq("id", id)
       setSaving(false); if (error) setErr(error.message)
     }, 600)
@@ -295,13 +297,13 @@ function Editor({ user, id }) {
     // Save pending edits first so the estimator sees them.
     clearTimeout(timer.current)
     const t = totalFor(p)
-    const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted"]
+    const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted", "labor_rate"]
     await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, p[f]])), total: t }).eq("id", id)
     const r = await act("ai_draft", { instruction }, "")
     if (!r.error) { setAsk(""); setP((x) => ({ ...x, ai_busy: true })) }
   }
   const duplicate = async () => {
-    const keep = ["kind", "title", "subtitle", "customer_id", "customer", "site", "gc", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted"]
+    const keep = ["kind", "title", "subtitle", "customer_id", "customer", "site", "gc", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted", "labor_rate"]
     const { data, error } = await supabase.from("proposals").insert({ ...Object.fromEntries(keep.map((k) => [k, p[k]])), source: "walkthrough", prepared_by: prepKey(user) }).select("id").single()
     if (error) setErr("Couldn't duplicate."); else go(`proposals/${data.id}`)
   }
@@ -363,7 +365,7 @@ function Editor({ user, id }) {
   const exportPdf = async () => {
     clearTimeout(timer.current); setBusy("export_pdf"); setErr(""); setPdfOut(null)
     if (editable && !uploaded) {
-      const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted"]
+      const fields = ["title", "subtitle", "kind", "customer_id", "customer", "site", "gc", "prepared_by", "difficulty", "walk_notes", "overview", "scope", "groups", "notes", "exclusions", "assumptions", "questions", "discount", "permitted", "labor_rate"]
       await supabase.from("proposals").update({ ...Object.fromEntries(fields.map((f) => [f, p[f]])), total: totalFor(p) }).eq("id", id)
       setSaving(false)
     }
@@ -390,7 +392,7 @@ function Editor({ user, id }) {
     if (data?.signedUrl) window.open(data.signedUrl, "_blank"); else setErr("Couldn't open that file.")
   }
 
-  const tplSettings = (p && p.settings) || settingsFromRow(settings)
+  const tplSettings = (p && p.settings) || withRate(settingsFromRow(settings), p)
   const totals = useMemo(() => (p ? computeProposal({ ...p, settings: tplSettings }) : null), [p, tplSettings])
   const shownTotal = p ? (uploaded ? Math.round(Number(p.total) || 0) : totals.total) : 0
   const html = useMemo(() => p && settings ? renderProposalHTML({
@@ -535,7 +537,8 @@ function Editor({ user, id }) {
                 <input type="checkbox" style={{ marginTop: 3, flex: "0 0 auto" }} checked={p.permitted !== false} onChange={(e) => save({ permitted: e.target.checked })} />
                 <span style={{ minWidth: 0 }}><span style={{ fontWeight: 600 }}>Permit &amp; inspection included</span><span style={{ display: "block", color: MUTED, fontSize: 12 }}>Uncheck to drop "Permitted" from the price box.</span></span>
               </label>}
-              {!uploaded && <><Field label="Difficulty (multiplies labor hours)"><select style={s.input} value={p.difficulty} onChange={(e) => save({ difficulty: Number(e.target.value) })}>{DIFFICULTY.map(([v, l]) => <option key={v} value={v}>{l} ×{v}</option>)}</select></Field>
+              {!uploaded && <><Row><Field label="Difficulty (multiplies labor hours)" half><select style={s.input} value={p.difficulty} onChange={(e) => save({ difficulty: Number(e.target.value) })}>{DIFFICULTY.map(([v, l]) => <option key={v} value={v}>{l} ×{v}</option>)}</select></Field>
+              <Field label="Labor rate ($/hr)" half hint={`Blank uses the default $${settingsFromRow(settings)?.laborRate ?? ""}/hr`}><input style={s.input} type="number" inputMode="decimal" min="0" step="1" value={p.labor_rate ?? ""} placeholder={String(settingsFromRow(settings)?.laborRate ?? "")} onChange={(e) => save({ labor_rate: e.target.value === "" ? null : Number(e.target.value) })} /></Field></Row>
               <Field label="Walkthrough notes" hint="Everything you saw: rooms, counts, distances, panel info, access, customer wishes. The estimator writes the proposal from this.">
                 <textarea style={{ ...s.textarea, minHeight: 150 }} value={p.walk_notes} onChange={(e) => save({ walk_notes: e.target.value })} placeholder={"e.g. Kitchen remodel. 8 new 6\" wafers on 2 dimmer zones, under-cabinet lights both runs. 2 new countertop circuits + DW/disposal + micro. Panel in garage, 200A Square D, 6 open spaces. Finished ceilings, attic access above."} />
               </Field>
