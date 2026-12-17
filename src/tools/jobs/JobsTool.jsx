@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react"
 import { supabase } from "../../supabase.js"
 import { s, G, GD, GSOFT, INK, TEXT, MUTED, FAINT, BORDER, BG, PANEL, WARN, DANGER, INK_BG, SURFACE } from "../../theme.js"
 import { Icon, Avatar } from "../../ui.jsx"
-import { Jobs } from "../timecard/TimeCard.jsx"
+import { Jobs, TMFormModal, TMViewModal } from "../timecard/TimeCard.jsx"
+import { fmtDate, money, toLocalDate, genJobNumber } from "../../util.js"
 import { go } from "../../router.js"
 import { uploadPhoto, signedUrls, timeAgo, isLink } from "../../photos.js"
 
@@ -70,6 +71,8 @@ function JobPage({ user, jobId }) {
         {job.notes && <div style={{ fontSize: 14, color: TEXT, marginTop: 12, background: PANEL, padding: "10px 14px", borderRadius: 10, whiteSpace: "pre-wrap" }}><strong style={{ fontSize: 11, letterSpacing: "1px", textTransform: "uppercase", color: MUTED, display: "block", marginBottom: 4 }}>Site instructions</strong>{job.notes}</div>}
       </div>
 
+      {user.is_admin && <JobHours user={user} job={job} />}
+
       <div style={{ maxWidth: 680 }}>
         <Composer user={user} jobId={jobId} onPosted={load} />
         {posts.length === 0 && <div style={{ ...s.card, textAlign: "center", color: MUTED, padding: 36 }}><Icon name="camera" size={28} color={BORDER} /><div style={{ marginTop: 10 }}>No updates yet. Post the first progress photo.</div></div>}
@@ -79,6 +82,166 @@ function JobPage({ user, jobId }) {
         ))}
       </div>
       {viewer && <PhotoViewer post={viewer.post} start={viewer.i} urls={urls} onClose={() => setViewer(null)} />}
+    </div>
+  )
+}
+
+// ─── Job hours → T&M (admins) ─────────────────────────────────────────────────
+// Clocked hours on this job for a date range, by person. Defaults to everything since
+// the last T&M on this job, so the next T&M picks up where the last one stopped.
+const BILL_RATE = 120
+const q4 = (h) => Math.round(h * 4) / 4
+const hrs = (h) => (Math.round(h * 100) / 100).toFixed(2)
+const addDays = (d, n) => { const x = new Date(`${d}T00:00:00`); x.setDate(x.getDate() + n); return toLocalDate(x.toISOString()) }
+
+function JobHours({ user, job }) {
+  const today = toLocalDate(new Date().toISOString())
+  const [range, setRange] = useState(null) // { from, to }
+  const [tms, setTms] = useState([]); const [logs, setLogs] = useState([])
+  const [off, setOff] = useState({}); const [open, setOpen] = useState({})
+  const [make, setMake] = useState(null); const [view, setView] = useState(null); const [cust, setCust] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  const loadTms = async () => {
+    const { data } = await supabase.from("tm_sheets").select("*").eq("job_id", job.id).order("work_date", { ascending: false }).limit(50)
+    setTms(data || []); return data || []
+  }
+  useEffect(() => {
+    (async () => {
+      const list = await loadTms()
+      const { data: first } = await supabase.from("time_logs").select("clock_in").eq("job_id", job.id).order("clock_in").limit(1)
+      const firstDay = first?.[0] ? toLocalDate(first[0].clock_in) : today
+      const last = list[0]?.work_date
+      const from = last && last < today ? addDays(last, 1) : firstDay
+      setRange({ from: from > today ? today : from, to: today })
+      if (job.customer_id) { const { data: c } = await supabase.from("customers").select("phone,email").eq("id", job.customer_id).maybeSingle(); setCust(c) }
+    })()
+  }, [job.id])
+
+  useEffect(() => {
+    if (!range?.from || !range?.to) return
+    setLoading(true)
+    const a = new Date(`${range.from}T00:00:00`).toISOString(), b = new Date(`${addDays(range.to, 1)}T00:00:00`).toISOString()
+    supabase.from("time_logs").select("id,employee_id,employee_name,clock_in,clock_out,notes").eq("job_id", job.id)
+      .gte("clock_in", a).lt("clock_in", b).order("clock_in").limit(3000)
+      .then(({ data }) => { setLogs(data || []); setLoading(false) })
+  }, [range?.from, range?.to, job.id])
+
+  const people = useMemo(() => {
+    const m = new Map()
+    for (const l of logs) {
+      const k = l.employee_id || l.employee_name
+      const h = Math.max(0, ((l.clock_out ? new Date(l.clock_out) : new Date()) - new Date(l.clock_in)) / 3600000)
+      const p = m.get(k) || { key: k, name: l.employee_name, hours: 0, open: false, days: new Map() }
+      p.hours += h; if (!l.clock_out) p.open = true
+      const d = toLocalDate(l.clock_in); p.days.set(d, (p.days.get(d) || 0) + h)
+      m.set(k, p)
+    }
+    return [...m.values()].sort((x, y) => y.hours - x.hours)
+  }, [logs])
+  const chosen = people.filter((p) => !off[p.key])
+  const total = chosen.reduce((a, p) => a + p.hours, 0)
+  const anyOpen = chosen.some((p) => p.open)
+
+  const startTM = () => {
+    const notes = []
+    const seen = new Set()
+    for (const l of logs) {
+      if (off[l.employee_id || l.employee_name]) continue
+      const n = (l.notes || "").trim(); if (!n || seen.has(n.toLowerCase())) continue
+      seen.add(n.toLowerCase()); notes.push(`${fmtDate(l.clock_in)}: ${n}`)
+    }
+    const span = range.from === range.to ? fmtDate(`${range.from}T12:00:00`) : `${fmtDate(`${range.from}T12:00:00`)} – ${fmtDate(`${range.to}T12:00:00`)}`
+    setMake({
+      job_id: job.id, job_name: job.name, tm_number: genJobNumber(range.to), work_date: range.to, sign_date: range.to,
+      customer_name: job.client || job.name, site_address: job.address || "",
+      customer_phone: cust?.phone || "", customer_email: cust?.email || "",
+      work_performed: `Work performed ${span}.` + (notes.length ? `\n${notes.join("\n")}` : ""),
+      labor: chosen.map((p) => ({ name: p.name, rate: BILL_RATE, hours: q4(p.hours) })),
+    })
+  }
+
+  const preset = (k) => {
+    const last = tms[0]?.work_date
+    if (k === "since") return setRange({ from: last && last < today ? addDays(last, 1) : range.from, to: today })
+    if (k === "today") return setRange({ from: today, to: today })
+    if (k === "week") { const d = new Date(); const back = (d.getDay() + 6) % 7; return setRange({ from: addDays(today, -back), to: today }) }
+    if (k === "all") supabase.from("time_logs").select("clock_in").eq("job_id", job.id).order("clock_in").limit(1)
+      .then(({ data }) => setRange({ from: data?.[0] ? toLocalDate(data[0].clock_in) : today, to: today }))
+  }
+  const chip = { ...s.btnSecondary, padding: "5px 10px", fontSize: 12 }
+
+  return (
+    <div style={{ ...s.card, padding: 14 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+        <div>
+          <div style={{ fontWeight: 800, color: INK, fontSize: 15, display: "flex", alignItems: "center", gap: 6 }}><Icon name="clock" size={15} color={GD} /> Job hours</div>
+          <div style={{ fontSize: 12, color: MUTED }}>{tms[0] ? `Last T&M ${tms[0].tm_number} · ${fmtDate(`${tms[0].work_date}T12:00:00`)}` : "No T&M on this job yet"}</div>
+        </div>
+        <div style={{ fontWeight: 900, fontSize: 22, color: GD }}>{hrs(total)}<span style={{ fontSize: 12, color: MUTED, fontWeight: 700 }}> hrs</span></div>
+      </div>
+
+      {range && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+          <input type="date" style={{ ...s.input, width: "auto", padding: "6px 8px", fontSize: 13, flex: "1 1 130px" }} value={range.from} max={range.to} onChange={(e) => e.target.value && setRange({ ...range, from: e.target.value })} />
+          <span style={{ color: MUTED, fontSize: 12 }}>to</span>
+          <input type="date" style={{ ...s.input, width: "auto", padding: "6px 8px", fontSize: 13, flex: "1 1 130px" }} value={range.to} min={range.from} onChange={(e) => e.target.value && setRange({ ...range, to: e.target.value })} />
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {tms[0] && <button style={chip} onClick={() => preset("since")}>Since last T&amp;M</button>}
+            <button style={chip} onClick={() => preset("today")}>Today</button>
+            <button style={chip} onClick={() => preset("week")}>This week</button>
+            <button style={chip} onClick={() => preset("all")}>All</button>
+          </div>
+        </div>
+      )}
+
+      {loading ? <div style={{ color: MUTED, fontSize: 13, padding: 8 }}>Loading hours…</div>
+        : people.length === 0 ? <div style={{ color: MUTED, fontSize: 13, padding: "10px 2px" }}>No clocked hours on this job for these dates.</div>
+        : (
+          <div style={{ border: `1px solid ${BORDER}`, borderRadius: 10, overflow: "hidden" }}>
+            {people.map((p) => (
+              <div key={p.key} style={{ borderBottom: `1px solid ${BG}` }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", opacity: off[p.key] ? 0.45 : 1 }}>
+                  <input type="checkbox" checked={!off[p.key]} onChange={() => setOff({ ...off, [p.key]: !off[p.key] })} style={{ width: 16, height: 16, accentColor: G }} />
+                  <div style={{ flex: 1, minWidth: 0, cursor: "pointer" }} onClick={() => setOpen({ ...open, [p.key]: !open[p.key] })}>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: INK, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.name}</div>
+                    <div style={{ fontSize: 11.5, color: MUTED }}>{p.days.size} day{p.days.size === 1 ? "" : "s"}{p.open ? " · clocked in now" : ""} · {open[p.key] ? "hide days" : "show days"}</div>
+                  </div>
+                  <div style={{ fontWeight: 800, fontSize: 14, color: INK }}>{hrs(p.hours)}</div>
+                </div>
+                {open[p.key] && (
+                  <div style={{ background: PANEL, padding: "4px 10px 8px 34px" }}>
+                    {[...p.days.entries()].map(([d, h]) => (
+                      <div key={d} style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: TEXT, padding: "3px 0" }}><span>{fmtDate(`${d}T12:00:00`)}</span><span style={{ fontWeight: 700 }}>{hrs(h)}</span></div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+      {people.length > 0 && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 10 }}>
+          <div style={{ fontSize: 11.5, color: MUTED, flex: "1 1 180px" }}>{anyOpen ? "Includes open shifts up to now. " : ""}T&amp;M rounds each person to the nearest ¼ hr; you can edit before saving.</div>
+          <button style={{ ...s.btnPrimary, width: "auto", padding: "10px 18px", display: "flex", alignItems: "center", gap: 6 }} disabled={!chosen.length} onClick={startTM}><Icon name="file" size={14} color="#fff" /> Make T&amp;M</button>
+        </div>
+      )}
+
+      {tms.length > 0 && (
+        <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${BORDER}` }}>
+          <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", color: MUTED, marginBottom: 6 }}>T&amp;Ms on this job</div>
+          {tms.slice(0, 6).map((t) => (
+            <div key={t.id} onClick={() => setView(t)} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, padding: "5px 0", cursor: "pointer" }}>
+              <span style={{ color: TEXT, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><strong style={{ color: INK }}>{t.tm_number}</strong> · {fmtDate(`${t.work_date}T12:00:00`)} · {(t.labor || []).reduce((a, r) => a + (Number(r.hours) || 0), 0)} hrs</span>
+              <span style={{ fontWeight: 800, color: GD, whiteSpace: "nowrap" }}>{money(t.grand_total)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {make && <TMFormModal user={user} prefill={make} onClose={() => setMake(null)} onSaved={() => { setMake(null); loadTms() }} />}
+      {view && <TMViewModal sheet={view} onClose={() => setView(null)} />}
     </div>
   )
 }

@@ -224,7 +224,7 @@ function TimeClock({ user }) {
 }
 
 // ─── T&M Form (field service work order) ─────────────────────────────────────
-function TMFormModal({ user, fromClockOut, log, onClose, onSaved }) {
+export function TMFormModal({ user, fromClockOut, log, prefill, onClose, onSaved }) {
   const [emps, setEmps] = useState([])
   const sigRef = useRef(null)
   const [saving, setSaving] = useState(false); const [err, setErr] = useState("")
@@ -238,6 +238,7 @@ function TMFormModal({ user, fromClockOut, log, onClose, onSaved }) {
     photos: [],
     markup_rate: 30, tax_rate: 8.265,
     customer_sign_name: "", sign_date: today,
+    ...(prefill || {}),
   })
 
   useEffect(() => {
@@ -281,7 +282,7 @@ function TMFormModal({ user, fromClockOut, log, onClose, onSaved }) {
     if (!f.work_performed.trim()) return setErr("Please describe the work performed.")
     setSaving(true)
     const rec = {
-      tm_number: f.tm_number, job_id: log?.job_id || null, job_name: log?.job_name || f.customer_name,
+      tm_number: f.tm_number, job_id: f.job_id || log?.job_id || null, job_name: f.job_name || log?.job_name || f.customer_name,
       employee_id: user.id, employee_name: user.name, work_date: f.work_date,
       customer_name: f.customer_name, customer_phone: f.customer_phone, customer_email: f.customer_email, site_address: f.site_address,
       complaint: f.complaint, work_performed: f.work_performed, resolution: f.resolution,
@@ -307,7 +308,7 @@ function TMFormModal({ user, fromClockOut, log, onClose, onSaved }) {
     <div style={s.overlay} className="no-print" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div style={{ ...s.modal, width: 860 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-          <div><div style={{ fontSize: 19, fontWeight: 800, color: INK }}>Time &amp; Material Report</div><div style={{ fontSize: 12, color: MUTED }}>{fromClockOut ? "Required before clock-out" : "New field report"}</div></div>
+          <div><div style={{ fontSize: 19, fontWeight: 800, color: INK }}>Time &amp; Material Report</div><div style={{ fontSize: 12, color: MUTED }}>{fromClockOut ? "Required before clock-out" : prefill?.job_name ? `From job hours · ${prefill.job_name}` : "New field report"}</div></div>
           <button style={s.btnGhost} onClick={onClose}><Icon name="x" size={18} /></button>
         </div>
         {err && <div style={s.alert("error")}>{err}</div>}
@@ -516,7 +517,7 @@ function TMDocument({ sheet }) {
   )
 }
 
-function TMViewModal({ sheet, onClose }) {
+export function TMViewModal({ sheet, onClose }) {
   const print = () => {
     const old = document.title
     document.title = sheet.tm_number || "Empire-TM"
